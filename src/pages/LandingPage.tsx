@@ -19,6 +19,7 @@ import {
   Clock,
   Flame,
   Globe,
+  Menu,
   MessageCircle,
   Minus,
   Plus,
@@ -77,6 +78,8 @@ export function LandingPage() {
   const [selectedPlanId, setSelectedPlanId] = useState<string | null>(null);
   const [activeFeatureIdx, setActiveFeatureIdx] = useState(0);
   const [openFaqIdx, setOpenFaqIdx] = useState<number | null>(0);
+  const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
+  const [activeSlideIdx, setActiveSlideIdx] = useState(0);
   const [dhabaName, setDhabaName] = useState('');
   const [phone, setPhone] = useState('');
   const [utr, setUtr] = useState('');
@@ -486,7 +489,7 @@ export function LandingPage() {
 
   return (
     <MotionConfig reducedMotion="user">
-      <div className="min-h-dvh bg-[#FAFAF9] text-[#1C1917] overflow-x-clip">
+      <div className="min-h-dvh bg-[#FAFAF9] text-[#1C1917] overflow-x-clip pb-20 md:pb-0">
         {/* Scroll Progress Line */}
         <motion.div
           style={{ scaleX: smoothProgress, transformOrigin: '0% 50%' }}
@@ -496,19 +499,19 @@ export function LandingPage() {
         {/* Header */}
         <header className="sticky top-0 z-30 border-b border-[#E7E5E4] bg-white/95 backdrop-blur-md">
           <div className="mx-auto flex max-w-6xl items-center justify-between gap-3 px-4 py-3">
-            <Link to="/pricing" className="flex items-center gap-2.5">
+            <Link to="/pricing" className="flex items-center gap-2 min-w-0">
               <motion.div
                 whileHover={{ rotate: -6, scale: 1.06 }}
                 transition={SPRING_BOUNCE}
-                className="flex h-10 w-10 items-center justify-center rounded-xl bg-[#C2410C] text-base font-bold text-white"
+                className="flex h-9 w-9 sm:h-10 sm:w-10 shrink-0 items-center justify-center rounded-xl bg-[#C2410C] text-sm sm:text-base font-bold text-white"
               >
                 DD
               </motion.div>
-              <div className="leading-tight">
-                <div className="text-base font-bold text-[#1C1917]">
+              <div className="leading-tight min-w-0">
+                <div className="text-sm sm:text-base font-bold text-[#1C1917] whitespace-nowrap truncate">
                   {lang === 'hi' ? 'ढाबा दोस्त' : 'Dhaba Dost'}
                 </div>
-                <div className="text-xs text-[#57534E]">
+                <div className="hidden sm:block text-xs text-[#57534E] whitespace-nowrap">
                   {lang === 'hi' ? 'तेज़ बिल, पक्का हिसाब' : 'Fast Billing, Simple Hisaab'}
                 </div>
               </div>
@@ -529,11 +532,11 @@ export function LandingPage() {
               </a>
             </nav>
 
-            <div className="flex items-center gap-2">
+            <div className="flex items-center gap-1.5 sm:gap-2 shrink-0">
               <button
                 type="button"
                 onClick={toggleLanguage}
-                className="inline-flex min-h-[44px] items-center gap-1.5 rounded-xl border border-[#E7E5E4] bg-[#FAFAF9] px-3 text-sm font-bold text-[#1C1917] cursor-pointer hover:bg-[#F5F5F4]"
+                className="inline-flex min-h-[42px] items-center gap-1 rounded-xl border border-[#E7E5E4] bg-[#FAFAF9] px-2.5 sm:px-3 text-xs sm:text-sm font-bold text-[#1C1917] cursor-pointer whitespace-nowrap hover:bg-[#F5F5F4]"
               >
                 <Globe className="h-4 w-4 text-[#57534E]" />
                 <span>{lang === 'hi' ? 'EN' : 'हिंदी'}</span>
@@ -541,19 +544,58 @@ export function LandingPage() {
               <motion.div whileHover={{ scale: 1.04 }} whileTap={{ scale: 0.96 }}>
                 <Link
                   to={currentUser ? '/' : '/login'}
-                  className="inline-flex min-h-[44px] items-center rounded-xl bg-[#C2410C] px-4 text-sm font-bold text-white hover:bg-[#9A3412]"
+                  className="inline-flex min-h-[42px] items-center rounded-xl bg-[#C2410C] px-3 sm:px-4 text-xs sm:text-sm font-bold text-white whitespace-nowrap hover:bg-[#9A3412]"
                 >
                   {currentUser
                     ? lang === 'hi'
-                      ? 'ऐप खोलें'
+                      ? 'ऐप'
                       : 'Open App'
                     : lang === 'hi'
                       ? 'लॉगिन'
                       : 'Login'}
                 </Link>
               </motion.div>
+              <button
+                type="button"
+                onClick={() => setMobileMenuOpen((v) => !v)}
+                aria-label="Toggle navigation menu"
+                className="inline-flex md:hidden h-[42px] w-[42px] items-center justify-center rounded-xl border border-[#E7E5E4] bg-white text-[#1C1917] cursor-pointer"
+              >
+                {mobileMenuOpen ? <X className="h-5 w-5" /> : <Menu className="h-5 w-5" />}
+              </button>
             </div>
           </div>
+
+          {/* Mobile Slide-Down Nav Drawer */}
+          <AnimatePresence initial={false}>
+            {mobileMenuOpen && (
+              <motion.nav
+                initial={{ opacity: 0, height: 0 }}
+                animate={{ opacity: 1, height: 'auto' }}
+                exit={{ opacity: 0, height: 0 }}
+                transition={{ duration: 0.24, ease: EASE_PUNCH }}
+                className="md:hidden overflow-hidden border-t border-[#E7E5E4] bg-white"
+              >
+                <div className="grid grid-cols-2 gap-2 p-3">
+                  {[
+                    { href: '#try-live', label: lang === 'hi' ? 'लाइव डेमो' : 'Try Live' },
+                    { href: '#showcase', label: lang === 'hi' ? 'प्रोडक्ट टूर' : 'Product Tour' },
+                    { href: '#features', label: lang === 'hi' ? 'फ़ीचर्स' : 'Features' },
+                    { href: '#plans', label: lang === 'hi' ? 'प्लान व कीमत' : 'Pricing' },
+                  ].map((item) => (
+                    <a
+                      key={item.href}
+                      href={item.href}
+                      onClick={() => setMobileMenuOpen(false)}
+                      className="flex min-h-[44px] items-center justify-center rounded-xl border border-[#E7E5E4] bg-[#FAFAF9] text-sm font-bold text-[#1C1917] active:bg-[#FFF7ED]"
+                    >
+                      {item.label}
+                    </a>
+                  ))}
+                </div>
+              </motion.nav>
+            )}
+          </AnimatePresence>
         </header>
 
         {/* High-Energy Hero */}
@@ -980,7 +1022,14 @@ export function LandingPage() {
 
             <div
               ref={galleryRef}
-              className="flex snap-x snap-mandatory gap-4 overflow-x-auto no-scrollbar pb-3"
+              onScroll={(e) => {
+                const el = e.currentTarget;
+                const cardWidth = el.firstElementChild?.getBoundingClientRect().width ?? 310;
+                const idx = Math.round(el.scrollLeft / (cardWidth + 16));
+                setActiveSlideIdx(Math.max(0, Math.min(showcaseSlides.length - 1, idx)));
+              }}
+              style={{ WebkitOverflowScrolling: 'touch' }}
+              className="flex snap-x snap-mandatory gap-4 overflow-x-auto no-scrollbar pb-3 scroll-smooth"
             >
               {showcaseSlides.map((slide, idx) => (
                 <motion.div
@@ -989,7 +1038,7 @@ export function LandingPage() {
                   whileInView={{ opacity: 1, y: 0 }}
                   viewport={{ once: true, margin: '-80px' }}
                   transition={{ duration: 0.45, delay: idx * 0.07, ease: EASE_PUNCH }}
-                  className="w-[300px] sm:w-[330px] shrink-0 snap-start"
+                  className="w-[84vw] max-w-[330px] shrink-0 snap-center sm:snap-start"
                 >
                   <TiltCard className="h-full rounded-2xl border border-[#E7E5E4] bg-white p-4 space-y-3 hover:border-[#C2410C]/50 transition-colors">
                     <span className="inline-block text-[11px] font-bold uppercase tracking-wider text-[#C2410C]">
@@ -1002,6 +1051,26 @@ export function LandingPage() {
                     </div>
                   </TiltCard>
                 </motion.div>
+              ))}
+            </div>
+
+            {/* Reactive Scroll Dots for Mobile/Touch */}
+            <div className="flex justify-center gap-2 pt-2">
+              {showcaseSlides.map((slide, idx) => (
+                <button
+                  key={slide.id}
+                  type="button"
+                  aria-label={`Go to slide ${idx + 1}`}
+                  onClick={() => {
+                    if (!galleryRef.current) return;
+                    const cardWidth = galleryRef.current.firstElementChild?.getBoundingClientRect().width ?? 310;
+                    galleryRef.current.scrollTo({ left: idx * (cardWidth + 16), behavior: 'smooth' });
+                    setActiveSlideIdx(idx);
+                  }}
+                  className={`h-2 rounded-full transition-all cursor-pointer ${
+                    activeSlideIdx === idx ? 'w-7 bg-[#C2410C]' : 'w-2 bg-[#D6D3D1]'
+                  }`}
+                />
               ))}
             </div>
           </div>
@@ -1019,7 +1088,7 @@ export function LandingPage() {
               </h2>
             </div>
 
-            <div className="flex flex-wrap justify-center gap-2">
+            <div className="grid grid-cols-2 gap-2 sm:flex sm:flex-wrap sm:justify-center">
               {spotlights.map((item, idx) => {
                 const Icon = item.Icon;
                 const active = activeFeatureIdx === idx;
@@ -1403,7 +1472,26 @@ export function LandingPage() {
           </div>
         </footer>
 
-        {/* Animated UPI QR Checkout Modal */}
+        {/* Sticky Mobile Quick-Action Bottom Bar */}
+        <div className="fixed bottom-0 left-0 right-0 z-30 md:hidden border-t border-[#E7E5E4] bg-white/95 backdrop-blur-md px-3 py-2.5 pb-safe">
+          <div className="flex items-center gap-2">
+            <a
+              href="#plans"
+              className="inline-flex min-h-[46px] flex-1 items-center justify-center rounded-xl border border-[#D6D3D1] bg-[#FAFAF9] px-3 text-sm font-bold text-[#1C1917] active:bg-[#F5F5F4]"
+            >
+              {lang === 'hi' ? 'प्लान देखें' : 'Plans'}
+            </a>
+            <Link
+              to={currentUser ? '/' : '/login'}
+              className="inline-flex min-h-[46px] flex-[1.6] items-center justify-center gap-1.5 rounded-xl bg-[#C2410C] px-4 text-sm font-bold text-white active:bg-[#9A3412]"
+            >
+              <Sparkles className="h-4 w-4" />
+              <span>{lang === 'hi' ? 'फ्री ट्रायल शुरू करें' : 'Start Free Trial'}</span>
+            </Link>
+          </div>
+        </div>
+
+        {/* Animated UPI QR Checkout Modal (Bottom Sheet on Mobile) */}
         <AnimatePresence>
           {selectedPlan && paymentIntent && (
             <motion.div
@@ -1412,14 +1500,14 @@ export function LandingPage() {
               initial={{ opacity: 0 }}
               animate={{ opacity: 1 }}
               exit={{ opacity: 0 }}
-              className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-3 backdrop-blur-[2px]"
+              className="fixed inset-0 z-50 flex items-end sm:items-center justify-center bg-black/50 sm:p-3 backdrop-blur-[2px]"
             >
               <motion.div
-                initial={{ opacity: 0, scale: 0.92, y: 20 }}
-                animate={{ opacity: 1, scale: 1, y: 0 }}
-                exit={{ opacity: 0, scale: 0.95, y: 12 }}
+                initial={{ opacity: 0, y: 80 }}
+                animate={{ opacity: 1, y: 0 }}
+                exit={{ opacity: 0, y: 80 }}
                 transition={SPRING_SNAP}
-                className="flex max-h-[92dvh] w-full max-w-md flex-col overflow-hidden rounded-2xl border border-[#E7E5E4] bg-white shadow-lg"
+                className="flex max-h-[92dvh] w-full max-w-md flex-col overflow-hidden rounded-t-2xl sm:rounded-2xl border border-[#E7E5E4] bg-white shadow-lg"
               >
                 <div className="flex items-center justify-between border-b border-[#E7E5E4] px-4 py-3">
                   <div>
