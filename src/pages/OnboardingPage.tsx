@@ -1,12 +1,25 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { useLiveQuery } from 'dexie-react-hooks';
-import { CheckCircle2, Store, UtensilsCrossed, LayoutGrid, ArrowRight, ArrowLeft } from 'lucide-react';
+import { QRCodeSVG } from 'qrcode.react';
+import {
+  ArrowLeft,
+  ArrowRight,
+  Check,
+  CheckCircle2,
+  Crown,
+  LayoutGrid,
+  Store,
+  UtensilsCrossed,
+} from 'lucide-react';
 import { db } from '@/lib/db';
-import { importDhabaTemplate, updateRestaurant } from '@/lib/dataLayer';
+import { importDhabaTemplate, PLANS, updateRestaurant } from '@/lib/dataLayer';
+import { formatRupees } from '@/lib/billing';
+import { APP_CONFIG } from '@/lib/appConfig';
+import { localUpiQrProvider } from '@/lib/paymentProvider';
 import { t } from '@/lib/i18n';
 import { useAppStore } from '@/store/useAppStore';
-import type { GstMode } from '@/types/domain';
+import type { GstMode, PlanId } from '@/types/domain';
 import { Badge, Button, Card } from '@/components/ui/Primitives';
 
 export function OnboardingPage() {
@@ -15,6 +28,13 @@ export function OnboardingPage() {
   const language = useAppStore((s) => s.language);
 
   const [step, setStep] = useState(1);
+  const [selectedPlanId, setSelectedPlanId] = useState<PlanId>('pro');
+  const [billingCycle, setBillingCycle] = useState<'monthly' | 'yearly'>('monthly');
+  const [showQrPay, setShowQrPay] = useState(false);
+  const [utrInput, setUtrInput] = useState('');
+  const [utrError, setUtrError] = useState<string | null>(null);
+  const [paymentSubmitted, setPaymentSubmitted] = useState(false);
+
   const [name, setName] = useState('');
   const [address, setAddress] = useState('');
   const [phone, setPhone] = useState('');
@@ -53,7 +73,57 @@ export function OnboardingPage() {
     }
   }, [restaurant]);
 
-  const handleSaveStep1 = async () => {
+  const selectedPlan = PLANS.find((p) => p.id === selectedPlanId) ?? PLANS[0];
+  const payablePaise =
+    billingCycle === 'yearly' ? selectedPlan.pricePaise * 10 : selectedPlan.pricePaise;
+
+  const planPaymentIntent = useMemo(() => {
+    if (selectedPlan.pricePaise <= 0) return null;
+    try {
+      return localUpiQrProvider.createIntent({
+        upiId: APP_CONFIG.billingUpiId,
+        payeeName: APP_CONFIG.billingPayeeName,
+        amountPaise: payablePaise,
+        note: `DD ${selectedPlan.name} ${billingCycle}`,
+      });
+    } catch {
+      return null;
+    }
+  }, [selectedPlan.name, selectedPlan.pricePaise, payablePaise, billingCycle]);
+
+  const handlePlanContinue = async () => {
+    if (!restaurantId) return;
+    setUtrError(null);
+    if (selectedPlan.pricePaise === 0) {
+      await updateRestaurant(restaurantId, { plan_id: 'free' });
+      setStep(2);
+      return;
+    }
+    if (!showQrPay) {
+      setShowQrPay(true);
+      return;
+    }
+    const cleanUtr = utrInput.trim().replace(/\s+/g, '');
+    if (!/^[a-zA-Z0-9]{8,22}$/.test(cleanUtr)) {
+      setUtrError(
+        language === 'hi'
+          ? 'सही 12 अंकों का UTR / रेफरेंस नंबर डालें।'
+          : 'Enter a valid alphanumeric UTR / reference number (8-22 chars).'
+      );
+      return;
+    }
+    await updateRestaurant(restaurantId, { plan_id: selectedPlan.id });
+    setPaymentSubmitted(true);
+    setStep(2);
+  };
+
+  const handleStartFreeTrial = async () => {
+    if (!restaurantId) return;
+    await updateRestaurant(restaurantId, { plan_id: selectedPlan.id });
+    setStep(2);
+  };
+
+  const handleSaveStep2 = async () => {
     if (!restaurantId || !name.trim()) return;
     setSaving(true);
     try {
@@ -66,7 +136,7 @@ export function OnboardingPage() {
         gst_mode: gstMode,
         gst_rate_bps: Math.max(0, Math.round(rateNum * 100)),
       });
-      setStep(2);
+      setStep(3);
     } finally {
       setSaving(false);
     }
@@ -95,15 +165,16 @@ export function OnboardingPage() {
   };
 
   const steps = [
-    { num: 1, label: language === 'hi' ? 'ढाबा जानकारी' : 'Dhaba Details', icon: Store },
-    { num: 2, label: language === 'hi' ? 'मेनू' : 'Menu', icon: UtensilsCrossed },
-    { num: 3, label: language === 'hi' ? 'टेबल' : 'Tables', icon: LayoutGrid },
-    { num: 4, label: language === 'hi' ? 'तैयार!' : 'Done!', icon: CheckCircle2 },
+    { num: 1, label: language === 'hi' ? 'प्लान' : 'Plan', icon: Crown },
+    { num: 2, label: language === 'hi' ? 'ढाबा जानकारी' : 'Details', icon: Store },
+    { num: 3, label: language === 'hi' ? 'मेनू' : 'Menu', icon: UtensilsCrossed },
+    { num: 4, label: language === 'hi' ? 'टेबल' : 'Tables', icon: LayoutGrid },
+    { num: 5, label: language === 'hi' ? 'तैयार!' : 'Done!', icon: CheckCircle2 },
   ];
 
   return (
     <div className="min-h-dvh bg-bg text-ink p-4 sm:p-6">
-      <div className="max-w-2xl mx-auto">
+      <div className="max-w-3xl mx-auto">
         <div className="mb-6">
           <div className="text-2xl font-bold text-primary">{t('appName', language)}</div>
           <h1 className="text-xl font-bold text-ink mt-1">
@@ -112,7 +183,7 @@ export function OnboardingPage() {
         </div>
 
         {/* Stepper */}
-        <div className="grid grid-cols-4 gap-2 mb-6">
+        <div className="grid grid-cols-5 gap-1.5 sm:gap-2 mb-6">
           {steps.map((s) => {
             const Icon = s.icon;
             const active = s.num === step;
@@ -121,7 +192,7 @@ export function OnboardingPage() {
               <div
                 key={s.num}
                 className={[
-                  'p-2.5 rounded-xl border text-center flex flex-col items-center gap-1',
+                  'p-2 sm:p-2.5 rounded-xl border text-center flex flex-col items-center gap-1',
                   active
                     ? 'bg-primary-soft border-primary text-primary'
                     : done
@@ -129,8 +200,8 @@ export function OnboardingPage() {
                     : 'bg-surface border-border text-muted',
                 ].join(' ')}
               >
-                <Icon className="w-5 h-5" />
-                <span className="text-xs font-bold truncate max-w-full">{s.label}</span>
+                <Icon className="w-4 h-4 sm:w-5 sm:h-5" />
+                <span className="text-[11px] sm:text-xs font-bold truncate max-w-full">{s.label}</span>
               </div>
             );
           })}
@@ -138,9 +209,170 @@ export function OnboardingPage() {
 
         {step === 1 && (
           <Card className="space-y-4">
+            <div className="flex flex-wrap items-center justify-between gap-3">
+              <div>
+                <h2 className="text-lg font-bold text-ink">
+                  {language === 'hi' ? '1. अपना प्लान चुनें' : '1. Choose Your Plan'}
+                </h2>
+                <p className="text-sm text-muted">
+                  {language === 'hi'
+                    ? 'आगे बढ़ने से पहले प्लान चुनें — या 14 दिन का फ्री ट्रायल लें।'
+                    : 'Pick a plan to continue setup — or start with a 14-day free trial.'}
+                </p>
+              </div>
+              <div className="inline-flex rounded-xl border border-border bg-bg p-1 gap-1">
+                {(['monthly', 'yearly'] as const).map((cycle) => (
+                  <button
+                    key={cycle}
+                    type="button"
+                    onClick={() => setBillingCycle(cycle)}
+                    className={`min-h-[38px] px-3 rounded-lg text-xs font-bold cursor-pointer ${
+                      billingCycle === cycle ? 'bg-primary text-white' : 'text-ink'
+                    }`}
+                  >
+                    {cycle === 'monthly'
+                      ? language === 'hi'
+                        ? 'मासिक'
+                        : 'Monthly'
+                      : language === 'hi'
+                      ? 'सालाना (2 माह फ्री)'
+                      : 'Yearly (2 mo free)'}
+                  </button>
+                ))}
+              </div>
+            </div>
+
+            {!showQrPay ? (
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                {PLANS.map((plan) => {
+                  const active = selectedPlanId === plan.id;
+                  const price =
+                    billingCycle === 'yearly' ? plan.pricePaise * 10 : plan.pricePaise;
+                  return (
+                    <button
+                      key={plan.id}
+                      type="button"
+                      onClick={() => setSelectedPlanId(plan.id)}
+                      className={`text-left p-4 rounded-xl border cursor-pointer transition-colors ${
+                        active
+                          ? 'border-2 border-primary bg-primary-soft/50'
+                          : 'border-border bg-surface hover:border-border-strong'
+                      }`}
+                    >
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="font-bold text-ink text-base">{plan.name}</span>
+                        {plan.id === 'pro' && (
+                          <Badge variant="primary">{language === 'hi' ? 'लोकप्रिय' : 'Popular'}</Badge>
+                        )}
+                      </div>
+                      <div className="text-2xl font-bold text-primary tabular-nums mt-1">
+                        {formatRupees(price)}
+                        <span className="text-xs font-medium text-muted">
+                          /{billingCycle === 'yearly' ? (language === 'hi' ? 'साल' : 'yr') : language === 'hi' ? 'माह' : 'mo'}
+                        </span>
+                      </div>
+                      <ul className="mt-2.5 space-y-1 text-xs text-ink">
+                        {plan.features.slice(0, 3).map((f) => (
+                          <li key={f} className="flex items-center gap-1.5">
+                            <Check className="w-3.5 h-3.5 text-success shrink-0" />
+                            <span>{f}</span>
+                          </li>
+                        ))}
+                      </ul>
+                    </button>
+                  );
+                })}
+              </div>
+            ) : (
+              planPaymentIntent && (
+                <div className="rounded-xl border border-primary/40 bg-bg p-4 space-y-3 text-center">
+                  <div className="font-bold text-ink">
+                    {selectedPlan.name} ({billingCycle}) —{' '}
+                    <span className="text-primary tabular-nums">
+                      {formatRupees(planPaymentIntent.amountPaise, true)}
+                    </span>
+                  </div>
+                  <div className="inline-flex rounded-xl border border-border bg-white p-3">
+                    <QRCodeSVG value={planPaymentIntent.qrUri} size={172} level="M" />
+                  </div>
+                  <div className="text-xs font-semibold text-muted">
+                    {planPaymentIntent.payeeName} · {planPaymentIntent.upiId}
+                  </div>
+                  <div className="text-xs font-mono text-muted">
+                    Ref: {planPaymentIntent.transactionRef}
+                  </div>
+                  <input
+                    type="text"
+                    value={utrInput}
+                    onChange={(e) => {
+                      setUtrInput(e.target.value);
+                      setUtrError(null);
+                    }}
+                    placeholder={
+                      language === 'hi'
+                        ? '12 अंकों का UTR / रेफरेंस नंबर'
+                        : 'Enter 12-digit UTR / Reference Number'
+                    }
+                    className="w-full min-h-[48px] px-3 rounded-xl border border-border-strong bg-surface font-mono text-base"
+                  />
+                  {utrError && (
+                    <div className="text-xs font-semibold text-danger">{utrError}</div>
+                  )}
+                  <p className="text-xs text-muted">
+                    {language === 'hi'
+                      ? 'UTR सबमिट करने के बाद स्टेटस "Verification pending" रहेगा।'
+                      : 'After submitting UTR, status remains "Verification pending" until verified.'}
+                  </p>
+                </div>
+              )
+            )}
+
+            <div className="pt-2 flex flex-wrap items-center justify-between gap-2">
+              {showQrPay ? (
+                <Button variant="secondary" onClick={() => setShowQrPay(false)}>
+                  <ArrowLeft className="w-4 h-4" />
+                  <span>{language === 'hi' ? 'प्लान बदलें' : 'Change Plan'}</span>
+                </Button>
+              ) : (
+                <Button variant="secondary" onClick={() => void handleStartFreeTrial()}>
+                  <span>
+                    {language === 'hi' ? '14 दिन फ्री ट्रायल लें' : 'Start 14-Day Free Trial'}
+                  </span>
+                </Button>
+              )}
+
+              <Button variant="primary" size="lg" onClick={() => void handlePlanContinue()}>
+                <span>
+                  {selectedPlan.pricePaise === 0
+                    ? language === 'hi'
+                      ? 'आगे बढ़ें'
+                      : 'Continue Free'
+                    : showQrPay
+                    ? language === 'hi'
+                      ? 'UTR सबमिट करें और आगे बढ़ें'
+                      : 'Submit UTR & Continue'
+                    : language === 'hi'
+                    ? 'UPI QR से पे करें'
+                    : 'Pay via UPI QR'}
+                </span>
+                <ArrowRight className="w-5 h-5" />
+              </Button>
+            </div>
+          </Card>
+        )}
+
+        {step === 2 && (
+          <Card className="space-y-4">
             <h2 className="text-lg font-bold text-ink">
-              {language === 'hi' ? '1. अपने ढाबे की जानकारी भरें' : '1. Dhaba Details & GST'}
+              {language === 'hi' ? '2. अपने ढाबे की जानकारी भरें' : '2. Dhaba Details & GST'}
             </h2>
+            {paymentSubmitted && (
+              <div className="p-3 rounded-xl bg-warning-soft border border-warning/30 text-warning text-xs font-semibold">
+                {language === 'hi'
+                  ? 'पेमेंट UTR सबमिट हो गया (Verification pending) — अब सेटअप पूरा करें।'
+                  : 'Payment UTR submitted (Verification pending) — complete your setup below.'}
+              </div>
+            )}
 
             <div>
               <label className="block text-sm font-semibold text-ink mb-1">
@@ -226,8 +458,12 @@ export function OnboardingPage() {
               </div>
             </div>
 
-            <div className="pt-2 flex justify-end">
-              <Button variant="primary" size="lg" onClick={handleSaveStep1} disabled={!name.trim() || saving}>
+            <div className="pt-2 flex justify-between gap-2">
+              <Button variant="secondary" onClick={() => setStep(1)}>
+                <ArrowLeft className="w-4 h-4" />
+                <span>{t('back', language)}</span>
+              </Button>
+              <Button variant="primary" size="lg" onClick={handleSaveStep2} disabled={!name.trim() || saving}>
                 <span>{t('next', language)}</span>
                 <ArrowRight className="w-5 h-5" />
               </Button>
@@ -235,10 +471,10 @@ export function OnboardingPage() {
           </Card>
         )}
 
-        {step === 2 && (
+        {step === 3 && (
           <Card className="space-y-4">
             <h2 className="text-lg font-bold text-ink">
-              {language === 'hi' ? '2. मेनू लोड करें' : '2. Import Menu Template'}
+              {language === 'hi' ? '3. मेनू लोड करें' : '3. Import Menu Template'}
             </h2>
             <p className="text-base text-muted">
               {language === 'hi'
@@ -284,35 +520,6 @@ export function OnboardingPage() {
             </Button>
 
             <div className="pt-2 flex justify-between gap-2">
-              <Button variant="secondary" onClick={() => setStep(1)}>
-                <ArrowLeft className="w-4 h-4" />
-                <span>{t('back', language)}</span>
-              </Button>
-              <Button variant="primary" size="lg" onClick={() => setStep(3)}>
-                <span>{t('next', language)}</span>
-                <ArrowRight className="w-5 h-5" />
-              </Button>
-            </div>
-          </Card>
-        )}
-
-        {step === 3 && (
-          <Card className="space-y-4">
-            <h2 className="text-lg font-bold text-ink">
-              {language === 'hi' ? '3. टेबल की जाँच करें' : '3. Quick Table Check'}
-            </h2>
-            <p className="text-base text-muted">
-              {language === 'hi'
-                ? 'आपके पास पहले से तैयार टेबल हैं। आप टेबल पेज से और टेबल जोड़ सकते हैं।'
-                : 'Your dining tables are ready. You can add or edit tables anytime from the Tables page.'}
-            </p>
-            <div className="p-5 rounded-xl bg-bg border border-border text-center">
-              <div className="text-sm font-semibold text-muted">
-                {language === 'hi' ? 'कुल टेबल' : 'Total Tables'}
-              </div>
-              <div className="text-4xl font-bold text-primary tabular-nums mt-1">{tableCount}</div>
-            </div>
-            <div className="pt-2 flex justify-between gap-2">
               <Button variant="secondary" onClick={() => setStep(2)}>
                 <ArrowLeft className="w-4 h-4" />
                 <span>{t('back', language)}</span>
@@ -326,6 +533,35 @@ export function OnboardingPage() {
         )}
 
         {step === 4 && (
+          <Card className="space-y-4">
+            <h2 className="text-lg font-bold text-ink">
+              {language === 'hi' ? '4. टेबल की जाँच करें' : '4. Quick Table Check'}
+            </h2>
+            <p className="text-base text-muted">
+              {language === 'hi'
+                ? 'आपके पास पहले से तैयार टेबल हैं। आप टेबल पेज से और टेबल जोड़ सकते हैं।'
+                : 'Your dining tables are ready. You can add or edit tables anytime from the Tables page.'}
+            </p>
+            <div className="p-5 rounded-xl bg-bg border border-border text-center">
+              <div className="text-sm font-semibold text-muted">
+                {language === 'hi' ? 'कुल टेबल' : 'Total Tables'}
+              </div>
+              <div className="text-4xl font-bold text-primary tabular-nums mt-1">{tableCount}</div>
+            </div>
+            <div className="pt-2 flex justify-between gap-2">
+              <Button variant="secondary" onClick={() => setStep(3)}>
+                <ArrowLeft className="w-4 h-4" />
+                <span>{t('back', language)}</span>
+              </Button>
+              <Button variant="primary" size="lg" onClick={() => setStep(5)}>
+                <span>{t('next', language)}</span>
+                <ArrowRight className="w-5 h-5" />
+              </Button>
+            </div>
+          </Card>
+        )}
+
+        {step === 5 && (
           <Card className="text-center space-y-4 py-8">
             <div className="w-16 h-16 rounded-full bg-success-soft text-success border border-success/30 mx-auto flex items-center justify-center">
               <CheckCircle2 className="w-9 h-9" />
@@ -338,10 +574,21 @@ export function OnboardingPage() {
                 ? 'अब आप तुरंत ऑर्डर लेना, KOT भेजना और बिल बनाना शुरू कर सकते हैं।'
                 : 'You can now take orders, send KOTs to the kitchen, and generate bills.'}
             </p>
-            <div className="pt-2 flex justify-center gap-3">
-              <Button variant="secondary" onClick={() => setStep(3)}>
+            <div className="pt-2 flex flex-wrap justify-center gap-3">
+              <Button variant="secondary" onClick={() => setStep(4)}>
                 <ArrowLeft className="w-4 h-4" />
                 <span>{t('back', language)}</span>
+              </Button>
+              <Button
+                variant="secondary"
+                onClick={async () => {
+                  if (restaurantId) {
+                    await updateRestaurant(restaurantId, { onboarded: true });
+                  }
+                  navigate('/more?tab=settings');
+                }}
+              >
+                <span>{language === 'hi' ? 'स्टाफ रोल व PIN जोड़ें' : 'Assign Staff Roles & PINs'}</span>
               </Button>
               <Button variant="primary" size="lg" onClick={handleFinish} disabled={saving}>
                 <span>{language === 'hi' ? 'होम पर जाएं' : 'Go to Home'}</span>

@@ -1,8 +1,9 @@
-import { Link } from 'react-router-dom';
+import { useNavigate } from 'react-router-dom';
 import { ArrowLeft, Globe, ShieldCheck } from 'lucide-react';
 import { useAppStore } from '@/store/useAppStore';
 
 export function LegalPage({ type }: { type: 'privacy' | 'terms' }) {
+  const navigate = useNavigate();
   const lang = useAppStore((s) => s.language);
   const toggleLanguage = useAppStore((s) => s.toggleLanguage);
 
@@ -12,10 +13,14 @@ export function LegalPage({ type }: { type: 'privacy' | 'terms' }) {
     <div className="min-h-dvh bg-[#FAFAF9] text-[#1C1917]">
       <header className="border-b border-[#E7E5E4] bg-white">
         <div className="mx-auto flex max-w-3xl items-center justify-between gap-3 px-4 py-3">
-          <Link to="/pricing" className="inline-flex items-center gap-2 text-sm font-bold text-[#1C1917]">
+          <button
+            type="button"
+            onClick={() => navigate(-1)}
+            className="inline-flex items-center gap-2 text-sm font-bold text-[#1C1917] cursor-pointer"
+          >
             <ArrowLeft className="h-4 w-4 text-[#C2410C]" />
-            <span>{lang === 'hi' ? 'वापस जाएं' : 'Back to Pricing'}</span>
-          </Link>
+            <span>{lang === 'hi' ? 'वापस जाएं' : 'Back'}</span>
+          </button>
           <button
             type="button"
             onClick={toggleLanguage}

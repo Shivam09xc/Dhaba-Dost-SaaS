@@ -12,9 +12,12 @@ import {
 } from 'lucide-react';
 import { db } from '@/lib/db';
 import {
+  getCloudSession,
+  onCloudAuthChange,
   saveFirstLoginLead,
   sendEmailOtp,
   signInWithGoogle,
+  updateRestaurant,
   verifyEmailOtp,
   verifyStaffPin,
 } from '@/lib/dataLayer';
@@ -59,14 +62,42 @@ export function LoginPage() {
   const [authMsg, setAuthMsg] = useState<{ type: 'error' | 'success'; text: string } | null>(null);
   const [authBusy, setAuthBusy] = useState(false);
 
-  // First-login profile completion state
+  // First-login profile completion state (persisted in sessionStorage so clicking Privacy Policy never wipes input)
+  const PROFILE_DRAFT_KEY = 'dd_profile_draft';
+  const loadDraft = () => {
+    try {
+      const raw = sessionStorage.getItem(PROFILE_DRAFT_KEY);
+      return raw ? (JSON.parse(raw) as { name?: string; phone?: string; dhaba?: string; city?: string; consent?: boolean }) : {};
+    } catch {
+      return {};
+    }
+  };
+  const initialDraft = loadDraft();
+
   const [profileOpen, setProfileOpen] = useState(false);
   const [verifiedUser, setVerifiedUser] = useState<{ id: string; email: string; source: 'google' | 'email_otp' } | null>(null);
-  const [profName, setProfName] = useState('');
-  const [profPhone, setProfPhone] = useState('');
-  const [profDhaba, setProfDhaba] = useState('');
-  const [profCity, setProfCity] = useState('');
-  const [privacyAccepted, setPrivacyAccepted] = useState(false);
+  const [profName, setProfName] = useState(initialDraft.name ?? '');
+  const [profPhone, setProfPhone] = useState(initialDraft.phone ?? '');
+  const [profDhaba, setProfDhaba] = useState(initialDraft.dhaba ?? '');
+  const [profCity, setProfCity] = useState(initialDraft.city ?? '');
+  const [privacyAccepted, setPrivacyAccepted] = useState(Boolean(initialDraft.consent));
+
+  useEffect(() => {
+    try {
+      sessionStorage.setItem(
+        PROFILE_DRAFT_KEY,
+        JSON.stringify({
+          name: profName,
+          phone: profPhone,
+          dhaba: profDhaba,
+          city: profCity,
+          consent: privacyAccepted,
+        })
+      );
+    } catch {
+      // ignore storage errors
+    }
+  }, [profName, profPhone, profDhaba, profCity, privacyAccepted]);
 
   const restaurant = useLiveQuery(
     () => (restaurantId ? db.restaurants.get(restaurantId) : undefined),
@@ -91,6 +122,33 @@ export function LoginPage() {
       setSelectedStaffId(staff[0].id);
     }
   }, [staff, selectedStaffId]);
+
+  // Detect returning Google OAuth (or existing Supabase Auth) session automatically
+  // and open the First-Login Profile Setup screen instead of dumping back to Staff PIN.
+  useEffect(() => {
+    let active = true;
+
+    const handleCloudSession = (
+      sess: { email: string; userId: string; name?: string; provider?: string } | null
+    ) => {
+      if (!active || !sess || !sess.userId) return;
+      const source: 'google' | 'email_otp' =
+        sess.provider === 'google' ? 'google' : 'email_otp';
+      setVerifiedUser({ id: sess.userId, email: sess.email, source });
+      if (sess.name) {
+        setProfName((prev) => prev || sess.name || '');
+      }
+      setLoginTab('owner');
+      setProfileOpen(true);
+    };
+
+    void getCloudSession().then(handleCloudSession);
+    const unsubscribe = onCloudAuthChange(handleCloudSession);
+    return () => {
+      active = false;
+      unsubscribe();
+    };
+  }, []);
 
   const selectedStaff = staff.find((s) => s.id === selectedStaffId) ?? null;
 
@@ -147,7 +205,7 @@ export function LoginPage() {
   const handleGoogleLogin = async () => {
     setAuthMsg(null);
     setAuthBusy(true);
-    const res = await signInWithGoogle('/');
+    const res = await signInWithGoogle('/login');
     setAuthBusy(false);
     if (!res.ok) {
       setAuthMsg({ type: 'error', text: res.error });
@@ -225,12 +283,32 @@ export function LoginPage() {
       setAuthMsg({ type: 'error', text: res.error });
       return;
     }
+    // Immediately reflect the newly registered Dhaba details in local IndexedDB
+    // so the user sees THEIR real Dhaba (not the old demo name), and launch Onboarding first!
+    if (restaurantId) {
+      try {
+        await updateRestaurant(restaurantId, {
+          name: profDhaba.trim() || 'My Dhaba',
+          phone: profPhone.trim(),
+          address: profCity.trim(),
+          upi_payee_name: profDhaba.trim() || 'My Dhaba',
+          onboarded: false,
+        });
+      } catch {
+        // Non-blocking fallback
+      }
+    }
+    try {
+      sessionStorage.removeItem(PROFILE_DRAFT_KEY);
+    } catch {
+      // ignore storage errors
+    }
     setCurrentUser({
       id: verifiedUser.id,
       name: profName.trim() || verifiedUser.email,
       role: 'owner',
     });
-    navigate('/', { replace: true });
+    navigate('/onboarding', { replace: true });
   };
 
   return (

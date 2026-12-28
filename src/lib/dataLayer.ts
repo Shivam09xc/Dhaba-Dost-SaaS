@@ -934,12 +934,46 @@ export async function flushSyncQueue(restaurantId: string): Promise<number> {
 
 // ── Cloud Auth & Live Entitlement Sync (Supabase) ─────────────────────────────
 
-export async function getCloudSession(): Promise<{ email: string; userId: string } | null> {
+export async function getCloudSession(): Promise<{
+  email: string;
+  userId: string;
+  name?: string;
+  provider?: string;
+} | null> {
   if (!isSupabaseConfigured || !supabase) return null;
   const { data } = await supabase.auth.getSession();
   const user = data.session?.user;
   if (!user) return null;
-  return { email: user.email ?? '', userId: user.id };
+  const meta = (user.user_metadata ?? {}) as Record<string, unknown>;
+  const appMeta = (user.app_metadata ?? {}) as Record<string, unknown>;
+  return {
+    email: user.email ?? '',
+    userId: user.id,
+    name: typeof meta.full_name === 'string' ? meta.full_name : typeof meta.name === 'string' ? meta.name : undefined,
+    provider: typeof appMeta.provider === 'string' ? appMeta.provider : undefined,
+  };
+}
+
+export function onCloudAuthChange(
+  callback: (session: { email: string; userId: string; name?: string; provider?: string } | null) => void
+): () => void {
+  if (!isSupabaseConfigured || !supabase) return () => {};
+  const { data } = supabase.auth.onAuthStateChange((_event, session) => {
+    const user = session?.user;
+    if (!user) {
+      callback(null);
+      return;
+    }
+    const meta = (user.user_metadata ?? {}) as Record<string, unknown>;
+    const appMeta = (user.app_metadata ?? {}) as Record<string, unknown>;
+    callback({
+      email: user.email ?? '',
+      userId: user.id,
+      name: typeof meta.full_name === 'string' ? meta.full_name : typeof meta.name === 'string' ? meta.name : undefined,
+      provider: typeof appMeta.provider === 'string' ? appMeta.provider : undefined,
+    });
+  });
+  return () => data.subscription.unsubscribe();
 }
 
 export async function signInCloudOwner(
@@ -965,7 +999,7 @@ export async function signOutCloudOwner(): Promise<void> {
 }
 
 export async function signInWithGoogle(
-  redirectPath = '/'
+  redirectPath = '/login'
 ): Promise<{ ok: true } | { ok: false; error: string }> {
   if (!isSupabaseConfigured || !supabase) {
     return { ok: false, error: 'Supabase is not configured in .env' };

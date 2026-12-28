@@ -96,7 +96,7 @@ export function App() {
             <Route path="/privacy" element={<LegalPage type="privacy" />} />
             <Route path="/terms" element={<LegalPage type="terms" />} />
             <Route path="/login" element={<LoginPage />} />
-            <Route path="*" element={<Navigate to="/login" replace />} />
+            <Route path="*" element={<LoginPage />} />
           </Routes>
         </Suspense>
       </BrowserRouter>

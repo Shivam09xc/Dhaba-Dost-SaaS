@@ -1,0 +1,46 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1100 130" width="100%">
+  <defs>
+    <linearGradient id="lineGrad" x1="0%" y1="0%" x2="100%" y2="0%">
+      <stop offset="0%" stop-color="#C2410C"/>
+      <stop offset="50%" stop-color="#EA580C"/>
+      <stop offset="100%" stop-color="#15803D"/>
+    </linearGradient>
+  </defs>
+  <rect width="1100" height="130" rx="16" fill="#FAFAF9" stroke="#E7E5E4"/>
+
+  <!-- Animated Connecting Track -->
+  <line x1="115" y1="54" x2="985" y2="54" stroke="#E7E5E4" stroke-width="4" stroke-linecap="round"/>
+  <line x1="115" y1="54" x2="985" y2="54" stroke="url(#lineGrad)" stroke-width="4" stroke-linecap="round" stroke-dasharray="140 860">
+    <animate attributeName="stroke-dashoffset" values="1000;0" dur="3.5s" repeatCount="indefinite"/>
+  </line>
+
+  <!-- Step 1 -->
+  <circle cx="115" cy="54" r="22" fill="#C2410C"/>
+  <text x="115" y="60" text-anchor="middle" font-family="system-ui, sans-serif" font-size="14" font-weight="800" fill="#FFFFFF">1</text>
+  <text x="115" y="96" text-anchor="middle" font-family="system-ui, sans-serif" font-size="13" font-weight="700" fill="#1C1917">Google / PIN Login</text>
+  <text x="115" y="113" text-anchor="middle" font-family="system-ui, sans-serif" font-size="11" fill="#57534E">Role-aware access</text>
+
+  <!-- Step 2 -->
+  <circle cx="332" cy="54" r="22" fill="#C2410C"/>
+  <text x="332" y="60" text-anchor="middle" font-family="system-ui, sans-serif" font-size="14" font-weight="800" fill="#FFFFFF">2</text>
+  <text x="332" y="96" text-anchor="middle" font-family="system-ui, sans-serif" font-size="13" font-weight="700" fill="#1C1917">Order &amp; Table Grid</text>
+  <text x="332" y="113" text-anchor="middle" font-family="system-ui, sans-serif" font-size="11" fill="#57534E">Half/Full &amp; Parcel</text>
+
+  <!-- Step 3 -->
+  <circle cx="550" cy="54" r="22" fill="#EA580C"/>
+  <text x="550" y="60" text-anchor="middle" font-family="system-ui, sans-serif" font-size="14" font-weight="800" fill="#FFFFFF">3</text>
+  <text x="550" y="96" text-anchor="middle" font-family="system-ui, sans-serif" font-size="13" font-weight="700" fill="#1C1917">Live Kitchen KOT</text>
+  <text x="550" y="113" text-anchor="middle" font-family="system-ui, sans-serif" font-size="11" fill="#57534E">New → Cooking → Ready</text>
+
+  <!-- Step 4 -->
+  <circle cx="768" cy="54" r="22" fill="#1C1917"/>
+  <text x="768" y="60" text-anchor="middle" font-family="system-ui, sans-serif" font-size="14" font-weight="800" fill="#FFFFFF">4</text>
+  <text x="768" y="96" text-anchor="middle" font-family="system-ui, sans-serif" font-size="13" font-weight="700" fill="#1C1917">UPI QR / Cash Bill</text>
+  <text x="768" y="113" text-anchor="middle" font-family="system-ui, sans-serif" font-size="11" fill="#57534E">58mm Print &amp; WhatsApp</text>
+
+  <!-- Step 5 -->
+  <circle cx="985" cy="54" r="22" fill="#15803D"/>
+  <text x="985" y="60" text-anchor="middle" font-family="system-ui, sans-serif" font-size="14" font-weight="800" fill="#FFFFFF">✓</text>
+  <text x="985" y="96" text-anchor="middle" font-family="system-ui, sans-serif" font-size="13" font-weight="700" fill="#1C1917">Offline Sync &amp; Hisaab</text>
+  <text x="985" y="113" text-anchor="middle" font-family="system-ui, sans-serif" font-size="11" fill="#57534E">Dexie → Supabase RLS</text>
+</svg>
