@@ -3,6 +3,7 @@
 @theme {
   --color-primary: #C2410C;
   --color-primary-hover: #9A3412;
+  --color-primary-bright: #EA580C;
   --color-primary-soft: #FFF7ED;
   --color-success: #15803D;
   --color-success-soft: #F0FDF4;
@@ -10,12 +11,12 @@
   --color-danger-soft: #FEF2F2;
   --color-warning: #B45309;
   --color-warning-soft: #FFFBEB;
-  --color-bg: #FAFAF9;
+  --color-bg: #F9F8F6;
   --color-surface: #FFFFFF;
   --color-border: #E7E5E4;
   --color-border-strong: #D6D3D1;
   --color-ink: #1C1917;
-  --color-muted: #57534E;
+  --color-muted: #44403C;
   --font-sans: "Noto Sans", "Noto Sans Devanagari", system-ui, -apple-system, sans-serif;
 }
 
@@ -25,7 +26,10 @@
     font-size: 16px;
     background-color: var(--color-bg);
     color: var(--color-ink);
+    scroll-behavior: smooth;
     -webkit-tap-highlight-color: transparent;
+    -webkit-font-smoothing: antialiased;
+    -moz-osx-font-smoothing: grayscale;
   }
 
   body {
@@ -37,7 +41,55 @@
 
   button, a, input, select, textarea {
     font-family: inherit;
+    touch-action: manipulation;
   }
+
+  button:focus-visible,
+  a:focus-visible,
+  input:focus-visible,
+  select:focus-visible,
+  textarea:focus-visible {
+    outline: 2px solid var(--color-primary);
+    outline-offset: 2px;
+  }
+
+  ::selection {
+    background-color: #FED7AA;
+    color: #1C1917;
+  }
+
+  @media (prefers-reduced-motion: reduce) {
+    html {
+      scroll-behavior: auto;
+    }
+  }
+}
+
+/* Refined thin scrollbar on desktop */
+@media (min-width: 768px) {
+  ::-webkit-scrollbar {
+    width: 8px;
+    height: 8px;
+  }
+  ::-webkit-scrollbar-track {
+    background: #F5F5F4;
+  }
+  ::-webkit-scrollbar-thumb {
+    background: #D6D3D1;
+    border-radius: 999px;
+  }
+  ::-webkit-scrollbar-thumb:hover {
+    background: #C2410C;
+  }
+}
+
+.press-tactile {
+  transition: transform 140ms cubic-bezier(0.22, 1, 0.36, 1),
+    background-color 160ms ease,
+    border-color 160ms ease;
+}
+.press-tactile:active {
+  transform: scale(0.98);
 }
 
 .tabular-nums {

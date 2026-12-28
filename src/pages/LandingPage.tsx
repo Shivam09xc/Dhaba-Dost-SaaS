@@ -1,4 +1,4 @@
-import { useMemo, useRef, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
 import { QRCodeSVG } from 'qrcode.react';
 import {
@@ -12,6 +12,7 @@ import {
 import {
   ArrowLeft,
   ArrowRight,
+  ArrowUp,
   BarChart3,
   Check,
   ChefHat,
@@ -80,6 +81,13 @@ export function LandingPage() {
   const [openFaqIdx, setOpenFaqIdx] = useState<number | null>(0);
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
   const [activeSlideIdx, setActiveSlideIdx] = useState(0);
+  const [showTopBtn, setShowTopBtn] = useState(false);
+
+  useEffect(() => {
+    const onScroll = () => setShowTopBtn(window.scrollY > 520);
+    window.addEventListener('scroll', onScroll, { passive: true });
+    return () => window.removeEventListener('scroll', onScroll);
+  }, []);
   const [dhabaName, setDhabaName] = useState('');
   const [phone, setPhone] = useState('');
   const [utr, setUtr] = useState('');
@@ -1471,6 +1479,25 @@ export function LandingPage() {
             </a>
           </div>
         </footer>
+
+        {/* Smooth Scroll-to-Top Pill */}
+        <AnimatePresence>
+          {showTopBtn && (
+            <motion.button
+              type="button"
+              aria-label="Scroll to top"
+              initial={{ opacity: 0, y: 16, scale: 0.9 }}
+              animate={{ opacity: 1, y: 0, scale: 1 }}
+              exit={{ opacity: 0, y: 16, scale: 0.9 }}
+              whileHover={{ scale: 1.08 }}
+              whileTap={{ scale: 0.92 }}
+              onClick={() => window.scrollTo({ top: 0, behavior: 'smooth' })}
+              className="fixed bottom-20 md:bottom-6 right-4 z-40 flex h-11 w-11 items-center justify-center rounded-full border border-[#E7E5E4] bg-[#1C1917] text-white shadow-md cursor-pointer hover:bg-[#C2410C] transition-colors"
+            >
+              <ArrowUp className="h-5 w-5" />
+            </motion.button>
+          )}
+        </AnimatePresence>
 
         {/* Sticky Mobile Quick-Action Bottom Bar */}
         <div className="fixed bottom-0 left-0 right-0 z-30 md:hidden border-t border-[#E7E5E4] bg-white/95 backdrop-blur-md px-3 py-2.5 pb-safe">
