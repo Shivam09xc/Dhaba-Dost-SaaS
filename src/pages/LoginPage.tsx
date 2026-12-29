@@ -13,12 +13,13 @@ import {
 import { db } from '@/lib/db';
 import { isDemoModeEnabled } from '@/lib/seed';
 import {
+  bootstrapOwnerRestaurant,
+  formatUserFacingError,
   getCloudSession,
   onCloudAuthChange,
   saveFirstLoginLead,
   sendEmailOtp,
   signInWithGoogle,
-  updateRestaurant,
   verifyEmailOtp,
   verifyStaffPin,
 } from '@/lib/dataLayer';
@@ -47,6 +48,7 @@ export function LoginPage() {
   const language = useAppStore((s) => s.language);
   const toggleLanguage = useAppStore((s) => s.toggleLanguage);
   const setCurrentUser = useAppStore((s) => s.setCurrentUser);
+  const setRestaurantId = useAppStore((s) => s.setRestaurantId);
 
   const [loginTab, setLoginTab] = useState<'pin' | 'owner'>('pin');
 
@@ -283,37 +285,43 @@ export function LoginPage() {
       source: verifiedUser.source,
       privacyAccepted,
     });
-    setAuthBusy(false);
     if (!res.ok) {
-      setAuthMsg({ type: 'error', text: res.error });
+      setAuthBusy(false);
+      setAuthMsg({
+        type: 'error',
+        text: formatUserFacingError(res.error, language),
+      });
       return;
     }
-    // Immediately reflect the newly registered Dhaba details in local IndexedDB
-    // so the user sees THEIR real Dhaba (not the old demo name), and launch Onboarding first!
-    if (restaurantId) {
-      try {
-        await updateRestaurant(restaurantId, {
-          name: profDhaba.trim() || 'My Dhaba',
-          phone: profPhone.trim(),
-          address: profCity.trim(),
-          upi_payee_name: profDhaba.trim() || 'My Dhaba',
-          onboarded: false,
-        });
-      } catch {
-        // Non-blocking fallback
-      }
+
+    const boot = await bootstrapOwnerRestaurant({
+      authUserId: verifiedUser.id,
+      dhabaName: profDhaba.trim() || 'My Dhaba',
+      ownerName: profName.trim() || verifiedUser.email,
+      phone: profPhone.trim(),
+      address: profCity.trim(),
+    });
+    setAuthBusy(false);
+    if (!boot.ok) {
+      setAuthMsg({
+        type: 'error',
+        text: formatUserFacingError(boot.code || boot.error, language),
+      });
+      return;
     }
+
+    setRestaurantId(boot.restaurantId);
     try {
       sessionStorage.removeItem(PROFILE_DRAFT_KEY);
     } catch {
       // ignore storage errors
     }
     setCurrentUser({
-      id: verifiedUser.id,
+      id: boot.ownerId,
       name: profName.trim() || verifiedUser.email,
       role: 'owner',
     });
-    navigate('/onboarding', { replace: true });
+    navigate(boot.mode === 'existing' ? '/' : '/onboarding', { replace: true });
   };
 
   return (

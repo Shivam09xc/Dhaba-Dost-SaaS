@@ -1954,3 +1954,202 @@ export const PLANS: {
     features: ['Everything in Pro', 'Room check-in/out add-on', 'Configurable room GST slabs'],
   },
 ];
+
+// ── Human-Readable Hindi / English Error Formatting ────────────────────────────
+
+const ERROR_TEXT: Record<string, { hi: string; en: string }> = {
+  OFFLINE: {
+    hi: 'इंटरनेट कनेक्शन नहीं है। कृपया ऑनलाइन आकर दोबारा कोशिश करें।',
+    en: 'You are offline. Please connect to the internet and try again.',
+  },
+  AUTH_REQUIRED: {
+    hi: 'कृपया पहले मालिक के रूप में साइन इन करें।',
+    en: 'Please sign in as the restaurant owner first.',
+  },
+  RESTAURANT_REQUIRED: {
+    hi: 'पेमेंट से पहले अपने ढाबे का सेटअप पूरा करें।',
+    en: 'Complete your restaurant setup before submitting payment.',
+  },
+  OWNER_REQUIRED: {
+    hi: 'यह कार्य केवल ढाबे के मालिक (Owner) कर सकते हैं।',
+    en: 'Only the restaurant owner can perform this action.',
+  },
+  INVALID_UTR: {
+    hi: 'कृपया सही 8–22 अक्षरों/अंकों का UTR नंबर दर्ज करें।',
+    en: 'Enter a valid alphanumeric UTR / reference number (8–22 characters).',
+  },
+  DUPLICATE_UTR: {
+    hi: 'यह UTR नंबर पहले ही जमा किया जा चुका है। कृपया सही UTR जांचें।',
+    en: 'This UTR number has already been submitted. Please check your bank statement.',
+  },
+  INVALID_PLAN: {
+    hi: 'चुना गया प्लान उपलब्ध नहीं है।',
+    en: 'The selected plan is unavailable or inactive.',
+  },
+  FREE_PLAN: {
+    hi: 'फ्री प्लान के लिए UPI पेमेंट आवश्यक नहीं है।',
+    en: 'Free plan does not require a UPI payment submission.',
+  },
+  NOT_CONFIGURED: {
+    hi: 'क्लाउड सर्वर अभी कॉन्फ़िगर नहीं है।',
+    en: 'Cloud server is not configured yet.',
+  },
+};
+
+export function formatUserFacingError(
+  codeOrMessage: string | undefined,
+  lang: 'hi' | 'en' = 'en'
+): string {
+  if (!codeOrMessage) {
+    return lang === 'hi'
+      ? 'कुछ गलत हो गया। कृपया दोबारा कोशिश करें।'
+      : 'Something went wrong. Please try again.';
+  }
+  const key = codeOrMessage.trim().toUpperCase();
+  if (ERROR_TEXT[key]) {
+    return ERROR_TEXT[key][lang];
+  }
+  for (const [errCode, copy] of Object.entries(ERROR_TEXT)) {
+    if (codeOrMessage.toUpperCase().includes(errCode)) {
+      return copy[lang];
+    }
+  }
+  if (codeOrMessage.toLowerCase().includes('already belongs')) {
+    return lang === 'hi'
+      ? 'आपका खाता पहले से एक ढाबे से जुड़ा है।'
+      : 'Your account is already linked to a restaurant.';
+  }
+  return codeOrMessage;
+}
+
+// ── Owner Restaurant Bootstrap (New User RPC + 2nd Device Restore) ─────────────
+
+export async function bootstrapOwnerRestaurant(params: {
+  authUserId: string;
+  dhabaName: string;
+  ownerName: string;
+  phone: string;
+  address: string;
+  pin?: string;
+}): Promise<
+  | {
+      ok: true;
+      mode: 'existing' | 'created';
+      restaurantId: string;
+      ownerId: string;
+      restoredCount?: number;
+    }
+  | { ok: false; code: string; error: string }
+> {
+  if (typeof navigator !== 'undefined' && !navigator.onLine) {
+    return { ok: false, code: 'OFFLINE', error: 'OFFLINE' };
+  }
+  if (!isSupabaseConfigured || !supabase) {
+    return { ok: false, code: 'NOT_CONFIGURED', error: 'NOT_CONFIGURED' };
+  }
+
+  try {
+    // 1. Check if this auth user already owns/belongs to a restaurant in the cloud
+    const { data: existingUser, error: findErr } = await supabase
+      .from('users')
+      .select('id, restaurant_id, role, name, phone, pin_hash, active, created_at')
+      .eq('auth_user_id', params.authUserId)
+      .eq('active', true)
+      .maybeSingle();
+
+    if (findErr) {
+      return { ok: false, code: 'SERVER_ERROR', error: findErr.message };
+    }
+
+    if (existingUser?.restaurant_id) {
+      const restId = String(existingUser.restaurant_id);
+      const restoreRes = await restoreFromCloud(restId);
+      return {
+        ok: true,
+        mode: 'existing',
+        restaurantId: restId,
+        ownerId: String(existingUser.id),
+        restoredCount: restoreRes.ok ? restoreRes.restoredCount : 0,
+      };
+    }
+
+    // 2. New user: atomically create restaurant + owner + 14-day trial via RPC
+    const pinHash = params.pin ? await hashPin(params.pin) : '';
+    const { data: rpcRes, error: rpcErr } = await supabase.rpc(
+      'create_restaurant_with_owner',
+      {
+        p_name: params.dhabaName.trim() || 'My Dhaba',
+        p_owner_name: params.ownerName.trim() || 'Owner',
+        p_phone: params.phone.trim(),
+        p_address: params.address.trim(),
+        p_pin_hash: pinHash,
+      }
+    );
+
+    if (rpcErr || !rpcRes) {
+      return {
+        ok: false,
+        code: 'RPC_ERROR',
+        error: rpcErr?.message ?? 'Could not create restaurant',
+      };
+    }
+
+    const created = rpcRes as {
+      restaurant_id: string;
+      owner_id: string;
+      plan_id?: PlanId;
+      trial_ends_at?: string;
+    };
+
+    const now = new Date().toISOString();
+    const localRest: Restaurant = {
+      id: created.restaurant_id,
+      name: params.dhabaName.trim() || 'My Dhaba',
+      address: params.address.trim(),
+      phone: params.phone.trim(),
+      gstin: '',
+      gst_mode: 'off',
+      gst_rate_bps: 500,
+      upi_id: '',
+      upi_payee_name: params.dhabaName.trim() || 'My Dhaba',
+      device_series: 'A',
+      cashier_max_discount_pct: 10,
+      // Always start on server-assigned free plan; never set paid plan from client
+      plan_id: 'free',
+      trial_ends_at: created.trial_ends_at ?? now,
+      onboarded: false,
+      created_at: now,
+      updated_at: now,
+    };
+    const localOwner: StaffUser = {
+      id: created.owner_id,
+      restaurant_id: created.restaurant_id,
+      name: params.ownerName.trim() || 'Owner',
+      phone: params.phone.trim(),
+      role: 'owner',
+      pin_hash: pinHash || (await hashPin(crypto.randomUUID().slice(0, 8))),
+      active: true,
+      failed_attempts: 0,
+      locked_until: null,
+      created_at: now,
+    };
+
+    await db.transaction('rw', [db.restaurants, db.users], async () => {
+      await db.restaurants.put(localRest);
+      await db.users.put(localOwner);
+    });
+
+    return {
+      ok: true,
+      mode: 'created',
+      restaurantId: created.restaurant_id,
+      ownerId: created.owner_id,
+    };
+  } catch (err) {
+    return {
+      ok: false,
+      code: 'NETWORK_ERROR',
+      error: err instanceof Error ? err.message : 'Network error',
+    };
+  }
+}

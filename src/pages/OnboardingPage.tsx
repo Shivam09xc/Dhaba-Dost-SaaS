@@ -14,6 +14,7 @@ import {
 } from 'lucide-react';
 import { db } from '@/lib/db';
 import {
+  formatUserFacingError,
   importDhabaTemplate,
   PLANS,
   submitManualUpiPayment,
@@ -126,7 +127,7 @@ export function OnboardingPage() {
         referenceNote: `Onboarding ${selectedPlan.id} ${billingCycle}`,
       });
       if (!res.ok) {
-        setUtrError(res.error);
+        setUtrError(formatUserFacingError(res.code || res.error, language));
         return;
       }
       // Never mutate plan_id on the client — admin approval activates the plan on the server.
@@ -139,7 +140,7 @@ export function OnboardingPage() {
 
   const handleStartFreeTrial = async () => {
     if (!restaurantId) return;
-    await updateRestaurant(restaurantId, { plan_id: selectedPlan.id });
+    // Never set a paid plan_id from the client — trial status is managed on the server.
     setStep(2);
   };
 
