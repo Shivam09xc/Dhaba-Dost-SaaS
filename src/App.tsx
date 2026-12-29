@@ -1,15 +1,26 @@
 import { lazy, Suspense, useEffect, useState } from 'react';
 import { BrowserRouter, Navigate, Route, Routes } from 'react-router-dom';
+import { RefreshCw } from 'lucide-react';
 import { ensureSeeded } from '@/lib/seed';
 import { useAppStore } from '@/store/useAppStore';
 import { AppShell } from '@/components/AppShell';
-import { LoginPage } from '@/pages/LoginPage';
-import { HomePage } from '@/pages/HomePage';
-import { TablesPage } from '@/pages/TablesPage';
-import { OrderPage } from '@/pages/OrderPage';
-import { PaymentPage } from '@/pages/PaymentPage';
 
-// Code-split heavier / secondary routes for faster cold loads on slow 3G
+// Code-split every route for fast cold loads on slow mobile networks
+const LoginPage = lazy(() =>
+  import('@/pages/LoginPage').then((m) => ({ default: m.LoginPage }))
+);
+const HomePage = lazy(() =>
+  import('@/pages/HomePage').then((m) => ({ default: m.HomePage }))
+);
+const TablesPage = lazy(() =>
+  import('@/pages/TablesPage').then((m) => ({ default: m.TablesPage }))
+);
+const OrderPage = lazy(() =>
+  import('@/pages/OrderPage').then((m) => ({ default: m.OrderPage }))
+);
+const PaymentPage = lazy(() =>
+  import('@/pages/PaymentPage').then((m) => ({ default: m.PaymentPage }))
+);
 const OnboardingPage = lazy(() =>
   import('@/pages/OnboardingPage').then((m) => ({ default: m.OnboardingPage }))
 );
@@ -47,8 +58,9 @@ function RouteFallback() {
 }
 
 export function App() {
-  const { restaurantId, currentUser, setRestaurantId, setOnline } = useAppStore();
+  const { restaurantId, currentUser, language, setRestaurantId, setOnline } = useAppStore();
   const [ready, setReady] = useState(false);
+  const [waitingWorker, setWaitingWorker] = useState<ServiceWorker | null>(null);
 
   useEffect(() => {
     let active = true;
@@ -73,6 +85,40 @@ export function App() {
     };
   }, [setOnline]);
 
+  useEffect(() => {
+    const onSwUpdate = (event: Event) => {
+      const worker = (event as CustomEvent<{ worker?: ServiceWorker }>).detail?.worker;
+      if (worker) setWaitingWorker(worker);
+    };
+    window.addEventListener('dd-sw-update', onSwUpdate);
+    return () => window.removeEventListener('dd-sw-update', onSwUpdate);
+  }, []);
+
+  const handleApplyUpdate = () => {
+    if (!waitingWorker) return;
+    waitingWorker.postMessage({ type: 'SKIP_WAITING' });
+    setWaitingWorker(null);
+  };
+
+  const updateBanner = waitingWorker ? (
+    <div
+      role="status"
+      className="fixed bottom-20 left-3 right-3 z-50 mx-auto flex max-w-md items-center justify-between gap-3 rounded-xl border border-[#C2410C]/30 bg-[#FFF7ED] px-4 py-3 text-sm font-semibold text-[#1C1917] shadow-sm md:bottom-4"
+    >
+      <span>
+        {language === 'hi' ? 'नया अपडेट उपलब्ध है' : 'New update available'}
+      </span>
+      <button
+        type="button"
+        onClick={handleApplyUpdate}
+        className="inline-flex min-h-[40px] items-center gap-1.5 rounded-lg bg-[#C2410C] px-3 text-xs font-bold text-white hover:bg-[#9A3412] cursor-pointer"
+      >
+        <RefreshCw className="h-3.5 w-3.5" />
+        <span>{language === 'hi' ? 'अपडेट करें' : 'Refresh'}</span>
+      </button>
+    </div>
+  ) : null;
+
   if (!ready || !restaurantId) {
     return (
       <div className="min-h-dvh flex flex-col items-center justify-center bg-[#FAFAF9] text-[#1C1917] p-6">
@@ -88,6 +134,7 @@ export function App() {
   if (!currentUser) {
     return (
       <BrowserRouter>
+        {updateBanner}
         <Suspense fallback={<RouteFallback />}>
           <Routes>
             <Route path="/welcome" element={<LandingPage />} />
@@ -105,6 +152,7 @@ export function App() {
 
   return (
     <BrowserRouter>
+      {updateBanner}
       <Suspense fallback={<RouteFallback />}>
         <Routes>
           <Route path="/welcome" element={<LandingPage />} />

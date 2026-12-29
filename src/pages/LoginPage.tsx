@@ -11,6 +11,7 @@ import {
   UtensilsCrossed,
 } from 'lucide-react';
 import { db } from '@/lib/db';
+import { isDemoModeEnabled } from '@/lib/seed';
 import {
   getCloudSession,
   onCloudAuthChange,
@@ -577,14 +578,16 @@ export function LoginPage() {
                 })}
               </div>
 
-              <Card className="mt-4 bg-bg/80">
-                <p className="text-sm font-semibold text-muted">
-                  {language === 'hi' ? 'डेमो PIN:' : 'Demo PINs:'}{' '}
-                  <span className="text-ink tabular-nums">
-                    Owner 1234 · Cashier 2222 · Waiter 3333 · Kitchen 4444
-                  </span>
-                </p>
-              </Card>
+              {isDemoModeEnabled() && (
+                <Card className="mt-4 bg-bg/80">
+                  <p className="text-sm font-semibold text-muted">
+                    {language === 'hi' ? 'डेमो PIN:' : 'Demo PINs:'}{' '}
+                    <span className="text-ink tabular-nums">
+                      Owner 1234 · Cashier 2222 · Waiter 3333 · Kitchen 4444
+                    </span>
+                  </p>
+                </Card>
+              )}
             </section>
 
             <section className="w-full md:w-80 shrink-0">

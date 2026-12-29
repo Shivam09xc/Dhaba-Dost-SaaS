@@ -26,16 +26,31 @@ import type {
 } from '@/types/domain';
 import { db } from './db';
 import { calculateBillTotals } from './billing';
-import { formatBillNumber, getFinancialYear, getTodayKey, hashPin } from './billNumber';
+import {
+  formatBillNumber,
+  getFinancialYear,
+  getTodayKey,
+  hashPin,
+  verifyPinHash,
+} from './billNumber';
 import { NORTH_INDIAN_DHABA_TEMPLATE } from './seed';
 import { isSupabaseConfigured, supabase } from './supabase';
 import { validatePayeeName, validateUpiId } from './paymentProvider';
-import { mapRecordForSupabase } from './syncMapper';
+import {
+  computeSyncBackoffMs,
+  getSyncOrderRank,
+  mapRecordForSupabase,
+} from './syncMapper';
 import {
   cacheEntitlement,
   readCachedEntitlement,
   type Entitlement,
 } from './entitlement';
+import {
+  isValidUtr,
+  normalizeUtr,
+  type SaasPaymentRecord,
+} from './manualUpi';
 
 /**
  * Single data access layer.
@@ -193,10 +208,29 @@ export async function verifyStaffPin(
     return { ok: false, reason: 'locked' };
   }
 
-  const candidateHash = await hashPin(pin);
-  if (candidateHash === user.pin_hash) {
-    const reset: StaffUser = { ...user, failed_attempts: 0, locked_until: null };
+  const check = await verifyPinHash(pin, user.pin_hash);
+  if (check.valid) {
+    let nextPinHash = user.pin_hash;
+    // Automatically upgrade legacy fixed-salt SHA-256 hashes to per-user salted PBKDF2
+    if (check.needsUpgrade) {
+      nextPinHash = await hashPin(pin);
+    }
+    const reset: StaffUser = {
+      ...user,
+      pin_hash: nextPinHash,
+      failed_attempts: 0,
+      locked_until: null,
+    };
     await db.users.put(reset);
+    if (check.needsUpgrade) {
+      await enqueueSync(
+        user.restaurant_id,
+        'users',
+        'update',
+        user.id,
+        reset as unknown as Record<string, unknown>
+      );
+    }
     return { ok: true, user: reset };
   }
 
@@ -251,6 +285,13 @@ export async function createCategory(params: {
     sort_order: count,
   };
   await db.categories.add(cat);
+  await enqueueSync(
+    params.restaurantId,
+    'categories',
+    'upsert',
+    cat.id,
+    cat as unknown as Record<string, unknown>
+  );
   return cat;
 }
 
@@ -280,19 +321,55 @@ export async function createMenuItem(params: {
     label: v.label.trim() || 'Full',
     price_paise: Math.max(0, Math.round(v.price_paise)),
   }));
-  await db.transaction('rw', [db.menu_items, db.item_variants], async () => {
+  await db.transaction('rw', [db.menu_items, db.item_variants, db.sync_queue], async () => {
     await db.menu_items.add(item);
     await db.item_variants.bulkAdd(variantRows);
+    await enqueueSync(
+      params.restaurantId,
+      'menu_items',
+      'upsert',
+      item.id,
+      item as unknown as Record<string, unknown>
+    );
+    for (const v of variantRows) {
+      await enqueueSync(
+        params.restaurantId,
+        'item_variants',
+        'upsert',
+        v.id,
+        v as unknown as Record<string, unknown>
+      );
+    }
   });
   return item;
 }
 
 export async function toggleMenuItemAvailability(itemId: string, available: boolean): Promise<void> {
-  await db.menu_items.update(itemId, { available });
+  const existing = await db.menu_items.get(itemId);
+  if (!existing) return;
+  const updated = { ...existing, available };
+  await db.menu_items.put(updated);
+  await enqueueSync(
+    existing.restaurant_id,
+    'menu_items',
+    'update',
+    itemId,
+    updated as unknown as Record<string, unknown>
+  );
 }
 
 export async function updateVariantPrice(variantId: string, pricePaise: number): Promise<void> {
-  await db.item_variants.update(variantId, { price_paise: Math.max(0, Math.round(pricePaise)) });
+  const existing = await db.item_variants.get(variantId);
+  if (!existing) return;
+  const updated = { ...existing, price_paise: Math.max(0, Math.round(pricePaise)) };
+  await db.item_variants.put(updated);
+  await enqueueSync(
+    existing.restaurant_id,
+    'item_variants',
+    'update',
+    variantId,
+    updated as unknown as Record<string, unknown>
+  );
 }
 
 export async function importDhabaTemplate(restaurantId: string): Promise<number> {
@@ -344,6 +421,13 @@ export async function addDiningTable(params: {
     active_order_id: null,
   };
   await db.dining_tables.add(table);
+  await enqueueSync(
+    params.restaurantId,
+    'dining_tables',
+    'upsert',
+    table.id,
+    table as unknown as Record<string, unknown>
+  );
   return table;
 }
 
@@ -372,9 +456,24 @@ export async function getOrCreateTableOrder(params: {
     created_at: now,
     updated_at: now,
   };
-  await db.transaction('rw', [db.orders, db.dining_tables], async () => {
+  await db.transaction('rw', [db.orders, db.dining_tables, db.sync_queue], async () => {
     await db.orders.add(order);
-    await db.dining_tables.update(table.id, { status: 'occupied', active_order_id: order.id });
+    const updatedTable: DiningTable = { ...table, status: 'occupied', active_order_id: order.id };
+    await db.dining_tables.put(updatedTable);
+    await enqueueSync(
+      params.restaurantId,
+      'orders',
+      'upsert',
+      order.id,
+      order as unknown as Record<string, unknown>
+    );
+    await enqueueSync(
+      params.restaurantId,
+      'dining_tables',
+      'update',
+      table.id,
+      updatedTable as unknown as Record<string, unknown>
+    );
   });
   return order;
 }
@@ -397,6 +496,13 @@ export async function createParcelOrder(params: {
     updated_at: now,
   };
   await db.orders.add(order);
+  await enqueueSync(
+    params.restaurantId,
+    'orders',
+    'upsert',
+    order.id,
+    order as unknown as Record<string, unknown>
+  );
   return order;
 }
 
@@ -421,8 +527,23 @@ export async function addOrIncrementOrderItem(params: {
     const nextQty = match.qty + params.deltaQty;
     if (nextQty <= 0) {
       await db.order_items.delete(match.id);
+      await enqueueSync(
+        params.restaurantId,
+        'order_items',
+        'update',
+        match.id,
+        { ...match, cancelled: true, cancel_reason: 'Removed before KOT' } as unknown as Record<string, unknown>
+      );
     } else {
-      await db.order_items.update(match.id, { qty: nextQty });
+      const updatedMatch = { ...match, qty: nextQty };
+      await db.order_items.put(updatedMatch);
+      await enqueueSync(
+        params.restaurantId,
+        'order_items',
+        'update',
+        match.id,
+        updatedMatch as unknown as Record<string, unknown>
+      );
     }
     return;
   }
@@ -445,18 +566,52 @@ export async function addOrIncrementOrderItem(params: {
     cancelled: false,
   };
   await db.order_items.add(newRow);
+  await enqueueSync(
+    params.restaurantId,
+    'order_items',
+    'upsert',
+    newRow.id,
+    newRow as unknown as Record<string, unknown>
+  );
 }
 
 export async function updateOrderItemQty(orderItemId: string, qty: number): Promise<void> {
+  const existing = await db.order_items.get(orderItemId);
+  if (!existing) return;
   if (qty <= 0) {
     await db.order_items.delete(orderItemId);
+    await enqueueSync(
+      existing.restaurant_id,
+      'order_items',
+      'update',
+      orderItemId,
+      { ...existing, cancelled: true, cancel_reason: 'Removed before KOT' } as unknown as Record<string, unknown>
+    );
   } else {
-    await db.order_items.update(orderItemId, { qty: Math.round(qty) });
+    const updated = { ...existing, qty: Math.round(qty) };
+    await db.order_items.put(updated);
+    await enqueueSync(
+      existing.restaurant_id,
+      'order_items',
+      'update',
+      orderItemId,
+      updated as unknown as Record<string, unknown>
+    );
   }
 }
 
 export async function updateOrderItemNote(orderItemId: string, note: string): Promise<void> {
-  await db.order_items.update(orderItemId, { note: note.trim() });
+  const existing = await db.order_items.get(orderItemId);
+  if (!existing) return;
+  const updated = { ...existing, note: note.trim() };
+  await db.order_items.put(updated);
+  await enqueueSync(
+    existing.restaurant_id,
+    'order_items',
+    'update',
+    orderItemId,
+    updated as unknown as Record<string, unknown>
+  );
 }
 
 export async function cancelOrderItemWithReason(params: {
@@ -468,10 +623,19 @@ export async function cancelOrderItemWithReason(params: {
 }): Promise<void> {
   const row = await db.order_items.get(params.orderItemId);
   if (!row) return;
-  await db.order_items.update(row.id, {
+  const updated = {
+    ...row,
     cancelled: true,
     cancel_reason: params.reason.trim(),
-  });
+  };
+  await db.order_items.put(updated);
+  await enqueueSync(
+    params.restaurantId,
+    'order_items',
+    'update',
+    row.id,
+    updated as unknown as Record<string, unknown>
+  );
   await logAudit({
     restaurantId: params.restaurantId,
     userId: params.userId,
@@ -486,43 +650,48 @@ export async function cancelOrderItemWithReason(params: {
 // ── KOT / Kitchen ──────────────────────────────────────────────────────────────
 
 export async function sendKotForOrder(orderId: string): Promise<Kot | null> {
-  const order = await db.orders.get(orderId);
-  if (!order) throw new Error('Order not found');
+  return db.transaction('rw', [db.kots, db.order_items, db.orders, db.sync_queue], async () => {
+    const order = await db.orders.get(orderId);
+    if (!order) throw new Error('Order not found');
 
-  const items = await db.order_items.where('order_id').equals(orderId).toArray();
-  const unsent = items.filter((oi) => oi.kot_id === null && !oi.cancelled);
-  if (unsent.length === 0) return null;
+    const items = await db.order_items.where('order_id').equals(orderId).toArray();
+    const unsent = items.filter((oi) => oi.kot_id === null && !oi.cancelled);
+    if (unsent.length === 0) return null;
 
-  const existingKots = await db.kots.where('restaurant_id').equals(order.restaurant_id).count();
-  const now = new Date().toISOString();
-  const kot: Kot = {
-    id: crypto.randomUUID(),
-    restaurant_id: order.restaurant_id,
-    order_id: order.id,
-    table_label: order.table_label,
-    number: existingKots + 1,
-    status: 'new',
-    items: unsent.map((oi) => ({
-      name: oi.name_snapshot,
-      name_hi: oi.name_hi_snapshot,
-      variant_label: oi.variant_label,
-      qty: oi.qty,
-      note: oi.note,
-    })),
-    created_at: now,
-    updated_at: now,
-  };
+    const existingKots = await db.kots.where('restaurant_id').equals(order.restaurant_id).count();
+    const now = new Date().toISOString();
+    const kot: Kot = {
+      id: crypto.randomUUID(),
+      restaurant_id: order.restaurant_id,
+      order_id: order.id,
+      table_label: order.table_label,
+      number: existingKots + 1,
+      status: 'new',
+      items: unsent.map((oi) => ({
+        name: oi.name_snapshot,
+        name_hi: oi.name_hi_snapshot,
+        variant_label: oi.variant_label,
+        qty: oi.qty,
+        note: oi.note,
+      })),
+      created_at: now,
+      updated_at: now,
+    };
 
-  await db.transaction('rw', [db.kots, db.order_items, db.orders], async () => {
     await db.kots.add(kot);
     for (const oi of unsent) {
       await db.order_items.update(oi.id, { kot_id: kot.id });
     }
     await db.orders.update(order.id, { updated_at: now });
+    await enqueueSync(
+      order.restaurant_id,
+      'kots',
+      'insert',
+      kot.id,
+      kot as unknown as Record<string, unknown>
+    );
+    return kot;
   });
-
-  await enqueueSync(order.restaurant_id, 'kots', 'insert', kot.id, kot as unknown as Record<string, unknown>);
-  return kot;
 }
 
 export async function advanceKotStatus(kotId: string, nextStatus: KotStatus): Promise<void> {
@@ -536,6 +705,50 @@ export async function advanceKotStatus(kotId: string, nextStatus: KotStatus): Pr
 }
 
 // ── Billing & Payment ──────────────────────────────────────────────────────────
+
+function normalizeSeries(rawSeries: string): string {
+  return (rawSeries || 'A').toUpperCase().replace(/[^A-Z0-9]/g, '') || 'A';
+}
+
+async function nextBillNumberInTx(
+  restaurantId: string,
+  financialYear: string,
+  rawSeries: string,
+  nowIso: string
+): Promise<string> {
+  const series = normalizeSeries(rawSeries);
+  const counterId = `${restaurantId}|${financialYear}|${series}`;
+  const existing = await db.bill_counters.get(counterId);
+
+  let lastNumber = existing?.last_number ?? 0;
+  if (!existing) {
+    // Seed from existing bills for this (restaurant, FY, device_series) so numbers never collide
+    const prefix = `${series}/${financialYear}/`;
+    const fyBills = await db.bills
+      .where('restaurant_id')
+      .equals(restaurantId)
+      .filter((b) => b.financial_year === financialYear && b.bill_no.startsWith(prefix))
+      .toArray();
+    for (const b of fyBills) {
+      const seq = Number.parseInt(b.bill_no.slice(prefix.length), 10);
+      if (Number.isFinite(seq) && seq > lastNumber) {
+        lastNumber = seq;
+      }
+    }
+  }
+
+  const nextNumber = lastNumber + 1;
+  await db.bill_counters.put({
+    id: counterId,
+    restaurant_id: restaurantId,
+    financial_year: financialYear,
+    device_series: series,
+    last_number: nextNumber,
+    updated_at: nowIso,
+  });
+
+  return formatBillNumber(series, financialYear, nextNumber);
+}
 
 export async function finaliseBill(params: {
   restaurantId: string;
@@ -551,103 +764,169 @@ export async function finaliseBill(params: {
     confirmed_by?: string;
     confirmed_at?: string;
   }[];
+  cashTenderedPaise?: number;
   createdBy: string;
   gstModeOverride?: GstMode;
 }): Promise<Bill> {
-  const restaurant = await db.restaurants.get(params.restaurantId);
-  if (!restaurant) throw new Error('Restaurant not found');
-
-  const order = await db.orders.get(params.orderId);
-  if (!order) throw new Error('Order not found');
-  if (order.status === 'billed') throw new Error('Order is already billed');
-
-  const allItems = await db.order_items.where('order_id').equals(order.id).toArray();
-  const activeItems = allItems.filter((oi) => !oi.cancelled);
-  if (activeItems.length === 0) throw new Error('Cannot bill an empty order');
-
-  const gstMode = params.gstModeOverride ?? restaurant.gst_mode;
-  const calc = calculateBillTotals({
-    lines: activeItems.map((oi) => ({ qty: oi.qty, unitPricePaise: oi.price_snapshot_paise })),
-    discountPaise: params.discountPaise,
-    gstMode,
-    gstRateBps: restaurant.gst_rate_bps,
-    roundToNearestRupee: true,
-  });
-
-  const paidTotal = params.payments.reduce((s, p) => s + Math.round(p.amount_paise), 0);
-  if (paidTotal < calc.totalPaise) {
-    throw new Error('Payment amount is less than bill total');
+  // Validate payment lines before entering transaction
+  for (const p of params.payments) {
+    if (!Number.isFinite(p.amount_paise) || !Number.isInteger(p.amount_paise) || p.amount_paise < 0) {
+      throw new Error('Invalid payment amount: must be a non-negative integer in paise');
+    }
   }
 
   const fy = getFinancialYear();
-  const fyCount = await db.bills
-    .where('restaurant_id')
-    .equals(params.restaurantId)
-    .filter((b) => b.financial_year === fy)
-    .count();
-  const billNo = formatBillNumber(restaurant.device_series, fy, fyCount + 1);
-  const billId = crypto.randomUUID();
   const now = new Date().toISOString();
 
-  const paymentLines: PaymentLine[] = params.payments
-    .filter((p) => p.amount_paise > 0)
-    .map((p) => ({
-      id: crypto.randomUUID(),
-      restaurant_id: params.restaurantId,
-      bill_id: billId,
-      mode: p.mode,
-      amount_paise: Math.round(p.amount_paise),
-      customer_id: p.customer_id,
-      customer_name: p.customer_name,
-      reference_id: p.reference_id,
-      confirmed_by: p.confirmed_by,
-      confirmed_at: p.confirmed_at,
-      created_at: now,
-    }));
-
-  const lineSnapshots: BillLineSnapshot[] = activeItems.map((oi) => ({
-    name: oi.name_snapshot,
-    name_hi: oi.name_hi_snapshot,
-    variant_label: oi.variant_label,
-    qty: oi.qty,
-    unit_price_paise: oi.price_snapshot_paise,
-    line_total_paise: oi.qty * oi.price_snapshot_paise,
-  }));
-
-  const bill: Bill = {
-    id: billId,
-    restaurant_id: params.restaurantId,
-    order_id: order.id,
-    bill_no: billNo,
-    financial_year: fy,
-    table_label: order.table_label,
-    order_type: order.type,
-    items: lineSnapshots,
-    subtotal_paise: calc.subtotalPaise,
-    discount_paise: calc.discountPaise,
-    discount_label: params.discountLabel ?? '',
-    taxable_paise: calc.taxablePaise,
-    cgst_paise: calc.cgstPaise,
-    sgst_paise: calc.sgstPaise,
-    gst_rate_bps: restaurant.gst_rate_bps,
-    gst_mode: gstMode,
-    round_off_paise: calc.roundOffPaise,
-    total_paise: calc.totalPaise,
-    status: 'final',
-    payments: paymentLines,
-    created_by: params.createdBy,
-    created_at: now,
-  };
-
-  await db.transaction(
+  return db.transaction(
     'rw',
-    [db.bills, db.orders, db.dining_tables, db.customers, db.khata_entries, db.sync_queue],
+    [
+      db.restaurants,
+      db.bills,
+      db.bill_counters,
+      db.orders,
+      db.order_items,
+      db.dining_tables,
+      db.customers,
+      db.khata_entries,
+      db.sync_queue,
+    ],
     async () => {
+      const restaurant = await db.restaurants.get(params.restaurantId);
+      if (!restaurant) throw new Error('Restaurant not found');
+
+      // Re-check order state inside transaction (prevents double taps & two-tab races)
+      const order = await db.orders.get(params.orderId);
+      if (!order) throw new Error('Order not found');
+      if (order.status === 'billed') throw new Error('Order is already billed');
+
+      const allItems = await db.order_items.where('order_id').equals(order.id).toArray();
+      const activeItems = allItems.filter((oi) => !oi.cancelled);
+      if (activeItems.length === 0) throw new Error('Cannot bill an empty order');
+
+      const gstMode = params.gstModeOverride ?? restaurant.gst_mode;
+      const calc = calculateBillTotals({
+        lines: activeItems.map((oi) => ({ qty: oi.qty, unitPricePaise: oi.price_snapshot_paise })),
+        discountPaise: params.discountPaise,
+        gstMode,
+        gstRateBps: restaurant.gst_rate_bps,
+        roundToNearestRupee: true,
+      });
+
+      const paidTotal = params.payments.reduce((s, p) => s + p.amount_paise, 0);
+      if (paidTotal < calc.totalPaise) {
+        throw new Error('Payment amount does not match bill total (less than payable)');
+      }
+      if (paidTotal > calc.totalPaise) {
+        throw new Error('Payment amount does not match bill total (exceeds payable; keep cash change separate)');
+      }
+
+      const cashAmountPaise = params.payments
+        .filter((p) => p.mode === 'cash')
+        .reduce((s, p) => s + p.amount_paise, 0);
+
+      let cashTenderedPaise: number | undefined;
+      let changePaise: number | undefined;
+      if (params.cashTenderedPaise !== undefined && cashAmountPaise > 0) {
+        const tendered = Math.round(params.cashTenderedPaise);
+        if (!Number.isFinite(tendered) || tendered < cashAmountPaise) {
+          throw new Error('Cash received is less than cash payment amount');
+        }
+        cashTenderedPaise = tendered;
+        changePaise = tendered - cashAmountPaise;
+      }
+
+      const billNo = await nextBillNumberInTx(
+        params.restaurantId,
+        fy,
+        restaurant.device_series,
+        now
+      );
+      const billId = crypto.randomUUID();
+
+      const paymentLines: PaymentLine[] = params.payments
+        .filter((p) => p.amount_paise > 0)
+        .map((p) => ({
+          id: crypto.randomUUID(),
+          restaurant_id: params.restaurantId,
+          bill_id: billId,
+          mode: p.mode,
+          amount_paise: p.amount_paise,
+          customer_id: p.customer_id,
+          customer_name: p.customer_name,
+          reference_id: p.reference_id,
+          confirmed_by: p.confirmed_by,
+          confirmed_at: p.confirmed_at,
+          created_at: now,
+        }));
+
+      const lineSnapshots: BillLineSnapshot[] = activeItems.map((oi) => ({
+        name: oi.name_snapshot,
+        name_hi: oi.name_hi_snapshot,
+        variant_label: oi.variant_label,
+        qty: oi.qty,
+        unit_price_paise: oi.price_snapshot_paise,
+        line_total_paise: oi.qty * oi.price_snapshot_paise,
+      }));
+
+      const bill: Bill = {
+        id: billId,
+        restaurant_id: params.restaurantId,
+        order_id: order.id,
+        bill_no: billNo,
+        financial_year: fy,
+        table_label: order.table_label,
+        order_type: order.type,
+        items: lineSnapshots,
+        subtotal_paise: calc.subtotalPaise,
+        discount_paise: calc.discountPaise,
+        discount_label: params.discountLabel ?? '',
+        taxable_paise: calc.taxablePaise,
+        cgst_paise: calc.cgstPaise,
+        sgst_paise: calc.sgstPaise,
+        gst_rate_bps: restaurant.gst_rate_bps,
+        gst_mode: gstMode,
+        round_off_paise: calc.roundOffPaise,
+        total_paise: calc.totalPaise,
+        ...(cashTenderedPaise !== undefined ? { cash_tendered_paise: cashTenderedPaise } : {}),
+        ...(changePaise !== undefined ? { change_paise: changePaise } : {}),
+        status: 'final',
+        payments: paymentLines,
+        created_by: params.createdBy,
+        created_at: now,
+      };
+
       await db.bills.add(bill);
       await db.orders.update(order.id, { status: 'billed', updated_at: now });
       if (order.table_id) {
-        await db.dining_tables.update(order.table_id, { status: 'free', active_order_id: null });
+        const tbl = await db.dining_tables.get(order.table_id);
+        if (tbl) {
+          const updatedTbl: DiningTable = { ...tbl, status: 'free', active_order_id: null };
+          await db.dining_tables.put(updatedTbl);
+          await enqueueSync(
+            params.restaurantId,
+            'dining_tables',
+            'update',
+            tbl.id,
+            updatedTbl as unknown as Record<string, unknown>
+          );
+        }
       }
+
+      // Sync bill_counters row so multi-device sequence is preserved in cloud
+      const counterSeries = normalizeSeries(restaurant.device_series);
+      const counterId = `${params.restaurantId}|${fy}|${counterSeries}`;
+      const counterRow = await db.bill_counters.get(counterId);
+      if (counterRow) {
+        await enqueueSync(
+          params.restaurantId,
+          'bill_counters',
+          'upsert',
+          counterRow.id,
+          counterRow as unknown as Record<string, unknown>
+        );
+      }
+
       // Record udhaar in khata
       for (const p of paymentLines) {
         if (p.mode === 'udhaar' && p.customer_id) {
@@ -667,9 +946,24 @@ export async function finaliseBill(params: {
               created_at: now,
             };
             await db.khata_entries.add(entry);
+            await enqueueSync(
+              params.restaurantId,
+              'khata_entries',
+              'upsert',
+              entry.id,
+              entry as unknown as Record<string, unknown>
+            );
           }
         }
       }
+
+      await enqueueSync(
+        params.restaurantId,
+        'orders',
+        'update',
+        order.id,
+        { ...order, status: 'billed', updated_at: now } as unknown as Record<string, unknown>
+      );
       await enqueueSync(
         params.restaurantId,
         'bills',
@@ -677,10 +971,20 @@ export async function finaliseBill(params: {
         bill.id,
         bill as unknown as Record<string, unknown>
       );
+      // Queue each payment line into child `payments` table
+      for (const p of paymentLines) {
+        await enqueueSync(
+          params.restaurantId,
+          'payments',
+          'upsert',
+          p.id,
+          p as unknown as Record<string, unknown>
+        );
+      }
+
+      return bill;
     }
   );
-
-  return bill;
 }
 
 export async function cancelBillWithReason(params: {
@@ -690,31 +994,89 @@ export async function cancelBillWithReason(params: {
   userId: string;
   userName: string;
 }): Promise<Bill> {
-  const bill = await db.bills.get(params.billId);
-  if (!bill) throw new Error('Bill not found');
-  if (bill.status === 'cancelled') return bill;
-  if (!params.reason.trim()) throw new Error('Cancel reason is required');
+  const cleanReason = params.reason.trim();
+  if (!cleanReason) throw new Error('Cancel reason is required');
 
   const now = new Date().toISOString();
-  const updated: Bill = {
-    ...bill,
-    status: 'cancelled',
-    cancel_reason: params.reason.trim(),
-    cancelled_by: params.userName,
-    cancelled_at: now,
-  };
-  await db.bills.put(updated);
-  await logAudit({
-    restaurantId: params.restaurantId,
-    userId: params.userId,
-    userName: params.userName,
-    action: 'cancel_bill',
-    recordType: 'bill',
-    recordId: bill.id,
-    detail: `Bill ${bill.bill_no} cancelled: ${params.reason.trim()}`,
-  });
-  await enqueueSync(params.restaurantId, 'bills', 'update', bill.id, updated as unknown as Record<string, unknown>);
-  return updated;
+
+  return db.transaction(
+    'rw',
+    [db.bills, db.customers, db.khata_entries, db.audit_logs, db.sync_queue],
+    async () => {
+      const bill = await db.bills.get(params.billId);
+      if (!bill) throw new Error('Bill not found');
+      // Idempotent guard inside transaction: never cancel or reverse udhaar twice
+      if (bill.status === 'cancelled') return bill;
+
+      const updated: Bill = {
+        ...bill,
+        status: 'cancelled',
+        cancel_reason: cleanReason,
+        cancelled_by: params.userName,
+        cancelled_at: now,
+      };
+      // Never delete or renumber: bill_no stays untouched
+      await db.bills.put(updated);
+
+      // Reverse ONLY udhaar payment lines (supports both full-udhaar & split payments)
+      for (const p of bill.payments) {
+        if (p.mode === 'udhaar' && p.customer_id && p.amount_paise > 0) {
+          const customer = await db.customers.get(p.customer_id);
+          if (customer) {
+            const nextBalance = customer.balance_paise - p.amount_paise;
+            await db.customers.update(customer.id, { balance_paise: nextBalance });
+            const reversalEntry: KhataEntry = {
+              id: crypto.randomUUID(),
+              restaurant_id: params.restaurantId,
+              customer_id: customer.id,
+              type: 'credit',
+              amount_paise: p.amount_paise,
+              note: `Cancelled Bill ${bill.bill_no}: ${cleanReason}`,
+              bill_id: bill.id,
+              created_at: now,
+            };
+            await db.khata_entries.add(reversalEntry);
+            await enqueueSync(
+              params.restaurantId,
+              'khata_entries',
+              'upsert',
+              reversalEntry.id,
+              reversalEntry as unknown as Record<string, unknown>
+            );
+          }
+        }
+      }
+
+      const auditEntry: AuditLog = {
+        id: crypto.randomUUID(),
+        restaurant_id: params.restaurantId,
+        user_id: params.userId,
+        user_name: params.userName,
+        action: 'cancel_bill',
+        record_type: 'bill',
+        record_id: bill.id,
+        detail: `Bill ${bill.bill_no} cancelled: ${cleanReason}`,
+        created_at: now,
+      };
+      await db.audit_logs.add(auditEntry);
+      await enqueueSync(
+        params.restaurantId,
+        'audit_logs',
+        'insert',
+        auditEntry.id,
+        auditEntry as unknown as Record<string, unknown>
+      );
+      await enqueueSync(
+        params.restaurantId,
+        'bills',
+        'update',
+        bill.id,
+        updated as unknown as Record<string, unknown>
+      );
+
+      return updated;
+    }
+  );
 }
 
 // ── Khata (Customers) ──────────────────────────────────────────────────────────
@@ -733,6 +1095,13 @@ export async function addCustomer(params: {
     created_at: new Date().toISOString(),
   };
   await db.customers.add(customer);
+  await enqueueSync(
+    params.restaurantId,
+    'customers',
+    'upsert',
+    customer.id,
+    customer as unknown as Record<string, unknown>
+  );
   return customer;
 }
 
@@ -743,24 +1112,32 @@ export async function recordKhataEntry(params: {
   amountPaise: number;
   note: string;
 }): Promise<void> {
-  const customer = await db.customers.get(params.customerId);
-  if (!customer) throw new Error('Customer not found');
   const amt = Math.max(0, Math.round(params.amountPaise));
   if (amt === 0) return;
 
-  const delta = params.type === 'debit' ? amt : -amt;
-  const entry: KhataEntry = {
-    id: crypto.randomUUID(),
-    restaurant_id: params.restaurantId,
-    customer_id: params.customerId,
-    type: params.type,
-    amount_paise: amt,
-    note: params.note.trim(),
-    created_at: new Date().toISOString(),
-  };
-  await db.transaction('rw', [db.customers, db.khata_entries], async () => {
+  await db.transaction('rw', [db.customers, db.khata_entries, db.sync_queue], async () => {
+    const customer = await db.customers.get(params.customerId);
+    if (!customer) throw new Error('Customer not found');
+    const delta = params.type === 'debit' ? amt : -amt;
+    const entry: KhataEntry = {
+      id: crypto.randomUUID(),
+      restaurant_id: params.restaurantId,
+      customer_id: params.customerId,
+      type: params.type,
+      amount_paise: amt,
+      note: params.note.trim(),
+      created_at: new Date().toISOString(),
+    };
     await db.customers.update(customer.id, { balance_paise: customer.balance_paise + delta });
     await db.khata_entries.add(entry);
+    // Sync ledger entry only; server trigger recomputes customers.balance_paise safely across devices
+    await enqueueSync(
+      params.restaurantId,
+      'khata_entries',
+      'upsert',
+      entry.id,
+      entry as unknown as Record<string, unknown>
+    );
   });
 }
 
@@ -785,6 +1162,13 @@ export async function addExpense(params: {
     created_at: new Date().toISOString(),
   };
   await db.expenses.add(expense);
+  await enqueueSync(
+    params.restaurantId,
+    'expenses',
+    'upsert',
+    expense.id,
+    expense as unknown as Record<string, unknown>
+  );
   return expense;
 }
 
@@ -797,16 +1181,46 @@ export async function addStockItem(params: {
   qty: number;
   lowLimit: number;
 }): Promise<StockItem> {
+  const now = new Date().toISOString();
+  const initialQty = Math.max(0, params.qty);
   const item: StockItem = {
     id: crypto.randomUUID(),
     restaurant_id: params.restaurantId,
     name: params.name.trim(),
     unit: params.unit.trim() || 'kg',
-    qty: Math.max(0, params.qty),
+    qty: initialQty,
     low_limit: Math.max(0, params.lowLimit),
-    updated_at: new Date().toISOString(),
+    updated_at: now,
   };
-  await db.stock_items.add(item);
+  await db.transaction('rw', [db.stock_items, db.stock_moves, db.sync_queue], async () => {
+    await db.stock_items.add(item);
+    await enqueueSync(
+      params.restaurantId,
+      'stock_items',
+      'upsert',
+      item.id,
+      { ...item, qty: 0 } as unknown as Record<string, unknown>
+    );
+    if (initialQty > 0) {
+      const openingMove: StockMove = {
+        id: crypto.randomUUID(),
+        restaurant_id: params.restaurantId,
+        stock_item_id: item.id,
+        type: 'in',
+        qty: initialQty,
+        note: 'Opening stock',
+        created_at: now,
+      };
+      await db.stock_moves.add(openingMove);
+      await enqueueSync(
+        params.restaurantId,
+        'stock_moves',
+        'upsert',
+        openingMove.id,
+        openingMove as unknown as Record<string, unknown>
+      );
+    }
+  });
   return item;
 }
 
@@ -817,22 +1231,33 @@ export async function moveStock(params: {
   qty: number;
   note: string;
 }): Promise<void> {
-  const item = await db.stock_items.get(params.stockItemId);
-  if (!item) return;
   const qty = Math.max(0, params.qty);
-  const nextQty = params.type === 'in' ? item.qty + qty : Math.max(0, item.qty - qty);
-  const move: StockMove = {
-    id: crypto.randomUUID(),
-    restaurant_id: params.restaurantId,
-    stock_item_id: item.id,
-    type: params.type,
-    qty,
-    note: params.note.trim(),
-    created_at: new Date().toISOString(),
-  };
-  await db.transaction('rw', [db.stock_items, db.stock_moves], async () => {
-    await db.stock_items.update(item.id, { qty: nextQty, updated_at: new Date().toISOString() });
+  if (qty === 0) return;
+
+  await db.transaction('rw', [db.stock_items, db.stock_moves, db.sync_queue], async () => {
+    const item = await db.stock_items.get(params.stockItemId);
+    if (!item) return;
+    const nextQty = params.type === 'in' ? item.qty + qty : Math.max(0, item.qty - qty);
+    const now = new Date().toISOString();
+    const move: StockMove = {
+      id: crypto.randomUUID(),
+      restaurant_id: params.restaurantId,
+      stock_item_id: item.id,
+      type: params.type,
+      qty,
+      note: params.note.trim(),
+      created_at: now,
+    };
+    await db.stock_items.update(item.id, { qty: nextQty, updated_at: now });
     await db.stock_moves.add(move);
+    // Sync ledger move only; server trigger recomputes stock_items.qty safely across devices
+    await enqueueSync(
+      params.restaurantId,
+      'stock_moves',
+      'upsert',
+      move.id,
+      move as unknown as Record<string, unknown>
+    );
   });
 }
 
@@ -858,37 +1283,64 @@ export async function recordDayClosing(params: {
     created_at: new Date().toISOString(),
   };
   await db.day_closings.add(closing);
+  await enqueueSync(
+    params.restaurantId,
+    'day_closings',
+    'upsert',
+    closing.id,
+    closing as unknown as Record<string, unknown>
+  );
   return closing;
 }
 
-// ── Sync Queue (Offline-first flush) ───────────────────────────────────────────
+// ── Sync Queue (Offline-first flush, topological order + exponential backoff) ──
 
-export async function flushSyncQueue(restaurantId: string): Promise<number> {
-  const pending = await db.sync_queue
+export async function getFailedSyncItems(restaurantId: string) {
+  return db.sync_queue
     .where('restaurant_id')
     .equals(restaurantId)
-    .filter((q) => q.status === 'pending' || q.status === 'failed')
+    .filter((q) => q.status === 'failed')
+    .toArray();
+}
+
+export async function flushSyncQueue(
+  restaurantId: string,
+  options?: { forceRetry?: boolean }
+): Promise<number> {
+  // Without Supabase configured, NEVER mark items as synced — keep them pending.
+  if (!isSupabaseConfigured || !supabase) {
+    return 0;
+  }
+
+  const nowMs = Date.now();
+  const candidates = await db.sync_queue
+    .where('restaurant_id')
+    .equals(restaurantId)
+    .filter((q) => {
+      if (q.status === 'pending') return true;
+      if (q.status === 'failed') {
+        if (options?.forceRetry) return true;
+        if (!q.next_retry_at) return true;
+        return new Date(q.next_retry_at).getTime() <= nowMs;
+      }
+      return false;
+    })
     .toArray();
 
-  if (pending.length === 0) return 0;
+  if (candidates.length === 0) return 0;
 
-  // Offline/local-only mode (no Supabase credentials configured): mark synced locally
-  if (!isSupabaseConfigured || !supabase) {
-    await db.sync_queue.bulkUpdate(
-      pending.map((item) => ({
-        key: item.id,
-        changes: { status: 'synced' as const, attempts: item.attempts + 1 },
-      }))
-    );
-    return pending.length;
-  }
+  // Flush parents before children, preserving created_at order within each table tier
+  const pending = candidates.sort((a, b) => {
+    const rankDiff = getSyncOrderRank(a.table) - getSyncOrderRank(b.table);
+    if (rankDiff !== 0) return rankDiff;
+    return a.created_at.localeCompare(b.created_at);
+  });
 
   let syncedCount = 0;
 
   for (const item of pending) {
     try {
       let errorMessage: string | null = null;
-
       const mapped = mapRecordForSupabase(item.table, item.payload);
 
       if (item.operation === 'update') {
@@ -899,7 +1351,7 @@ export async function flushSyncQueue(restaurantId: string): Promise<number> {
           .eq('restaurant_id', item.restaurant_id);
         if (error) errorMessage = error.message;
       } else {
-        // Use idempotent upsert on client-generated UUID so retries never duplicate rows
+        // Idempotent upsert on client-generated UUID so retries never duplicate rows
         const { error } = await supabase
           .from(mapped.table)
           .upsert(mapped.row, { onConflict: 'id' });
@@ -907,29 +1359,324 @@ export async function flushSyncQueue(restaurantId: string): Promise<number> {
       }
 
       if (errorMessage) {
+        const nextAttempts = item.attempts + 1;
         await db.sync_queue.update(item.id, {
           status: 'failed',
-          attempts: item.attempts + 1,
+          attempts: nextAttempts,
           last_error: errorMessage,
+          next_retry_at: new Date(Date.now() + computeSyncBackoffMs(nextAttempts)).toISOString(),
         });
       } else {
         await db.sync_queue.update(item.id, {
           status: 'synced',
           attempts: item.attempts + 1,
           last_error: undefined,
+          next_retry_at: undefined,
         });
         syncedCount++;
       }
     } catch (err) {
+      const nextAttempts = item.attempts + 1;
       await db.sync_queue.update(item.id, {
         status: 'failed',
-        attempts: item.attempts + 1,
+        attempts: nextAttempts,
         last_error: err instanceof Error ? err.message : 'Network error',
+        next_retry_at: new Date(Date.now() + computeSyncBackoffMs(nextAttempts)).toISOString(),
       });
     }
   }
 
   return syncedCount;
+}
+
+// ── Safe Local Restaurant UUID Migration (zero data loss) ─────────────────────
+
+export async function migrateLocalRestaurantId(
+  oldRestaurantId: string,
+  newRestaurantId: string
+): Promise<{ movedRecords: number }> {
+  if (!oldRestaurantId || !newRestaurantId || oldRestaurantId === newRestaurantId) {
+    return { movedRecords: 0 };
+  }
+
+  let movedRecords = 0;
+
+  await db.transaction(
+    'rw',
+    [
+      db.restaurants,
+      db.users,
+      db.categories,
+      db.menu_items,
+      db.item_variants,
+      db.dining_tables,
+      db.orders,
+      db.order_items,
+      db.kots,
+      db.bills,
+      db.bill_counters,
+      db.customers,
+      db.khata_entries,
+      db.expenses,
+      db.stock_items,
+      db.stock_moves,
+      db.day_closings,
+      db.audit_logs,
+      db.sync_queue,
+    ],
+    async () => {
+      const oldRest = await db.restaurants.get(oldRestaurantId);
+      if (oldRest) {
+        const existingNew = await db.restaurants.get(newRestaurantId);
+        if (!existingNew) {
+          await db.restaurants.put({ ...oldRest, id: newRestaurantId });
+          movedRecords++;
+        }
+        await db.restaurants.delete(oldRestaurantId);
+      }
+
+      const tables = [
+        db.users,
+        db.categories,
+        db.menu_items,
+        db.item_variants,
+        db.dining_tables,
+        db.orders,
+        db.order_items,
+        db.kots,
+        db.bills,
+        db.customers,
+        db.khata_entries,
+        db.expenses,
+        db.stock_items,
+        db.stock_moves,
+        db.day_closings,
+        db.audit_logs,
+      ];
+
+      for (const tbl of tables) {
+        const rows = await tbl.where('restaurant_id').equals(oldRestaurantId).toArray();
+        if (rows.length > 0) {
+          await (tbl as unknown as { bulkPut: (items: unknown[]) => Promise<unknown> }).bulkPut(
+            rows.map((r) => ({ ...r, restaurant_id: newRestaurantId }))
+          );
+          movedRecords += rows.length;
+        }
+      }
+
+      // Rewrite bill_counters composite key `${restaurant_id}|${fy}|${series}`
+      const counters = await db.bill_counters
+        .where('restaurant_id')
+        .equals(oldRestaurantId)
+        .toArray();
+      for (const c of counters) {
+        const nextId = `${newRestaurantId}|${c.financial_year}|${c.device_series}`;
+        await db.bill_counters.put({
+          ...c,
+          id: nextId,
+          restaurant_id: newRestaurantId,
+        });
+        await db.bill_counters.delete(c.id);
+        movedRecords++;
+      }
+
+      // Rewrite sync_queue payloads & restaurant_id
+      const queueRows = await db.sync_queue
+        .where('restaurant_id')
+        .equals(oldRestaurantId)
+        .toArray();
+      for (const q of queueRows) {
+        const nextPayload = { ...q.payload };
+        if (q.table === 'restaurants') {
+          nextPayload.id = newRestaurantId;
+        } else {
+          nextPayload.restaurant_id = newRestaurantId;
+        }
+        await db.sync_queue.put({
+          ...q,
+          restaurant_id: newRestaurantId,
+          record_id: q.table === 'restaurants' ? newRestaurantId : q.record_id,
+          payload: nextPayload,
+        });
+        movedRecords++;
+      }
+    }
+  );
+
+  return { movedRecords };
+}
+
+// ── Cloud Restore (new device sign-in downloads restaurant data) ───────────────
+
+export async function restoreFromCloud(
+  restaurantId: string
+): Promise<{ ok: true; restoredCount: number } | { ok: false; error: string }> {
+  if (!isSupabaseConfigured || !supabase) {
+    return { ok: false, error: 'Supabase is not configured' };
+  }
+
+  try {
+    const [
+      restRes,
+      usersRes,
+      catsRes,
+      itemsRes,
+      variantsRes,
+      tablesRes,
+      customersRes,
+      stockItemsRes,
+      ordersRes,
+      kotsRes,
+      orderItemsRes,
+      countersRes,
+      billsRes,
+      paymentsRes,
+      khataRes,
+      expensesRes,
+      stockMovesRes,
+      closingsRes,
+      auditsRes,
+    ] = await Promise.all([
+      supabase.from('restaurants').select('*').eq('id', restaurantId).maybeSingle(),
+      supabase.from('users').select('*').eq('restaurant_id', restaurantId),
+      supabase.from('categories').select('*').eq('restaurant_id', restaurantId),
+      supabase.from('menu_items').select('*').eq('restaurant_id', restaurantId),
+      supabase.from('item_variants').select('*').eq('restaurant_id', restaurantId),
+      supabase.from('tables').select('*').eq('restaurant_id', restaurantId),
+      supabase.from('customers').select('*').eq('restaurant_id', restaurantId),
+      supabase.from('stock_items').select('*').eq('restaurant_id', restaurantId),
+      supabase.from('orders').select('*').eq('restaurant_id', restaurantId),
+      supabase.from('kots').select('*').eq('restaurant_id', restaurantId),
+      supabase.from('order_items').select('*').eq('restaurant_id', restaurantId),
+      supabase.from('bill_counters').select('*').eq('restaurant_id', restaurantId),
+      supabase.from('bills').select('*').eq('restaurant_id', restaurantId),
+      supabase.from('payments').select('*').eq('restaurant_id', restaurantId),
+      supabase.from('khata_entries').select('*').eq('restaurant_id', restaurantId),
+      supabase.from('expenses').select('*').eq('restaurant_id', restaurantId),
+      supabase.from('stock_moves').select('*').eq('restaurant_id', restaurantId),
+      supabase.from('day_closings').select('*').eq('restaurant_id', restaurantId),
+      supabase.from('audit_logs').select('*').eq('restaurant_id', restaurantId),
+    ]);
+
+    const firstErr =
+      restRes.error ||
+      usersRes.error ||
+      catsRes.error ||
+      itemsRes.error ||
+      variantsRes.error ||
+      tablesRes.error ||
+      customersRes.error ||
+      stockItemsRes.error ||
+      ordersRes.error ||
+      kotsRes.error ||
+      orderItemsRes.error ||
+      countersRes.error ||
+      billsRes.error ||
+      paymentsRes.error ||
+      khataRes.error ||
+      expensesRes.error ||
+      stockMovesRes.error ||
+      closingsRes.error ||
+      auditsRes.error;
+
+    if (firstErr) return { ok: false, error: firstErr.message };
+
+    // Group payments by bill_id so local Bill objects have payments[] embedded
+    const paymentsByBill = new Map<string, PaymentLine[]>();
+    for (const p of paymentsRes.data ?? []) {
+      const k = String(p.bill_id);
+      const list = paymentsByBill.get(k) ?? [];
+      list.push(p as PaymentLine);
+      paymentsByBill.set(k, list);
+    }
+
+    let restoredCount = 0;
+
+    await db.transaction(
+      'rw',
+      [
+        db.restaurants,
+        db.users,
+        db.categories,
+        db.menu_items,
+        db.item_variants,
+        db.dining_tables,
+        db.customers,
+        db.stock_items,
+        db.orders,
+        db.kots,
+        db.order_items,
+        db.bill_counters,
+        db.bills,
+        db.khata_entries,
+        db.expenses,
+        db.stock_moves,
+        db.day_closings,
+        db.audit_logs,
+      ],
+      async () => {
+        if (restRes.data) {
+          await db.restaurants.put(restRes.data as Restaurant);
+          restoredCount++;
+        }
+        const putAll = async (tbl: { bulkPut: (rows: never[]) => Promise<unknown> }, rows: unknown[] | null) => {
+          if (rows && rows.length > 0) {
+            await tbl.bulkPut(rows as never[]);
+            restoredCount += rows.length;
+          }
+        };
+        await putAll(db.users, usersRes.data);
+        await putAll(db.categories, catsRes.data);
+        await putAll(db.menu_items, itemsRes.data);
+        await putAll(db.item_variants, variantsRes.data);
+        await putAll(db.dining_tables, tablesRes.data);
+        await putAll(db.customers, customersRes.data);
+        await putAll(db.stock_items, stockItemsRes.data);
+        await putAll(
+          db.orders,
+          (ordersRes.data ?? []).map((o) => ({
+            ...o,
+            created_by: o.created_by_name || o.created_by || 'Staff',
+          }))
+        );
+        await putAll(db.kots, kotsRes.data);
+        await putAll(db.order_items, orderItemsRes.data);
+        await putAll(db.bill_counters, countersRes.data);
+        await putAll(
+          db.bills,
+          (billsRes.data ?? []).map((b) => ({
+            ...b,
+            created_by: b.created_by_name || b.created_by || 'Staff',
+            payments: paymentsByBill.get(String(b.id)) ?? [],
+          }))
+        );
+        await putAll(db.khata_entries, khataRes.data);
+        await putAll(
+          db.expenses,
+          (expensesRes.data ?? []).map((e) => ({
+            ...e,
+            created_by: e.created_by_name || e.created_by || 'Staff',
+          }))
+        );
+        await putAll(db.stock_moves, stockMovesRes.data);
+        await putAll(
+          db.day_closings,
+          (closingsRes.data ?? []).map((d) => ({
+            ...d,
+            closed_by: d.closed_by_name || d.closed_by || 'Staff',
+          }))
+        );
+        await putAll(db.audit_logs, auditsRes.data);
+      }
+    );
+
+    return { ok: true, restoredCount };
+  } catch (err) {
+    return {
+      ok: false,
+      error: err instanceof Error ? err.message : 'Restore failed',
+    };
+  }
 }
 
 // ── Cloud Auth & Live Entitlement Sync (Supabase) ─────────────────────────────
@@ -1101,6 +1848,74 @@ export async function fetchServerEntitlement(
   const cached = readCachedEntitlement(restaurantId);
   if (cached) return { source: 'cache', entitlement: cached };
   return { source: 'none', entitlement: null };
+}
+
+// ── Manual UPI QR Plan Payment Submissions (Supabase RPC) ─────────────────────
+
+export async function submitManualUpiPayment(params: {
+  planId: PlanId;
+  billingCycle: 'monthly' | 'yearly';
+  utr: string;
+  referenceNote?: string;
+}): Promise<{ ok: true; payment: SaasPaymentRecord } | { ok: false; code: string; error: string }> {
+  const cleanUtr = normalizeUtr(params.utr);
+  if (!isValidUtr(cleanUtr)) {
+    return { ok: false, code: 'INVALID_UTR', error: 'INVALID_UTR' };
+  }
+  if (typeof navigator !== 'undefined' && !navigator.onLine) {
+    return { ok: false, code: 'OFFLINE', error: 'OFFLINE' };
+  }
+  if (!isSupabaseConfigured || !supabase) {
+    return { ok: false, code: 'OFFLINE', error: 'OFFLINE' };
+  }
+
+  // Require an active Supabase Auth session
+  const { data: sessionData } = await supabase.auth.getSession();
+  if (!sessionData.session?.user) {
+    return { ok: false, code: 'AUTH_REQUIRED', error: 'AUTH_REQUIRED' };
+  }
+
+  try {
+    const { data, error } = await supabase.rpc('submit_manual_upi_payment', {
+      p_plan_id: params.planId,
+      p_billing_cycle: params.billingCycle,
+      p_utr: cleanUtr,
+      p_reference_note: (params.referenceNote ?? '').trim(),
+    });
+
+    if (error || !data) {
+      const msg = error?.message ?? 'Failed to save payment submission';
+      return { ok: false, code: error?.code ?? 'RPC_ERROR', error: msg };
+    }
+
+    const row = data as SaasPaymentRecord;
+    return { ok: true, payment: row };
+  } catch (err) {
+    const msg = err instanceof Error ? err.message : 'OFFLINE';
+    return { ok: false, code: 'NETWORK_ERROR', error: msg };
+  }
+}
+
+export async function listSaasPayments(
+  restaurantId: string
+): Promise<{ source: 'server' | 'none'; payments: SaasPaymentRecord[]; error?: string }> {
+  if (!isSupabaseConfigured || !supabase || (typeof navigator !== 'undefined' && !navigator.onLine)) {
+    return { source: 'none', payments: [] };
+  }
+  const { data: sessionData } = await supabase.auth.getSession();
+  if (!sessionData.session?.user) {
+    return { source: 'none', payments: [] };
+  }
+  const { data, error } = await supabase
+    .from('saas_payments')
+    .select('id, restaurant_id, plan_id, billing_cycle, amount_paise, currency, status, verification_state, utr, reference_note, created_at')
+    .eq('restaurant_id', restaurantId)
+    .order('created_at', { ascending: false });
+
+  if (error) {
+    return { source: 'none', payments: [], error: error.message };
+  }
+  return { source: 'server', payments: (data ?? []) as SaasPaymentRecord[] };
 }
 
 export const PLANS: {

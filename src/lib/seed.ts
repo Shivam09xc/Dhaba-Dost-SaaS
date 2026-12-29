@@ -14,6 +14,19 @@ import { getTodayKey, hashPin } from './billNumber';
 
 export const DEFAULT_RESTAURANT_ID = '00000000-0000-4000-8000-000000000001';
 
+/**
+ * Explicit opt-in demo mode flag. Demo PINs and sample dhaba seed data
+ * are only shown/created when VITE_DEMO_MODE=true or localStorage dd_demo_mode=true.
+ */
+export function isDemoModeEnabled(): boolean {
+  if (import.meta.env.VITE_DEMO_MODE === 'true') return true;
+  try {
+    return typeof localStorage !== 'undefined' && localStorage.getItem('dd_demo_mode') === 'true';
+  } catch {
+    return false;
+  }
+}
+
 export interface TemplateMenuEntry {
   categoryEn: string;
   categoryHi: string;
@@ -218,6 +231,33 @@ async function runSeedOnce(): Promise<string> {
 
   const now = new Date().toISOString();
   const trialEnd = new Date(Date.now() + 14 * 24 * 60 * 60 * 1000).toISOString();
+
+  // In real (non-demo) mode, NEVER seed demo PINs or shared demo restaurant ID.
+  // Owners sign in and configure their own restaurant and PIN during onboarding.
+  if (!isDemoModeEnabled()) {
+    const newRestaurantId = crypto.randomUUID();
+    const blankRestaurant: Restaurant = {
+      id: newRestaurantId,
+      name: 'My Dhaba',
+      address: '',
+      phone: '',
+      gstin: '',
+      gst_mode: 'off',
+      gst_rate_bps: 500,
+      upi_id: '',
+      upi_payee_name: '',
+      device_series: 'A',
+      cashier_max_discount_pct: 10,
+      plan_id: 'free',
+      trial_ends_at: trialEnd,
+      onboarded: false,
+      created_at: now,
+      updated_at: now,
+    };
+    await db.restaurants.add(blankRestaurant);
+    return newRestaurantId;
+  }
+
   const restaurantId = DEFAULT_RESTAURANT_ID;
 
   const restaurant: Restaurant = {

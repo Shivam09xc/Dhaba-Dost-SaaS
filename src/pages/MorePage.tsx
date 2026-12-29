@@ -26,14 +26,22 @@ import {
   createStaff,
   fetchServerEntitlement,
   getCloudSession,
+  listSaasPayments,
   moveStock,
   PLANS,
   recordKhataEntry,
   signInCloudOwner,
   signOutCloudOwner,
+  submitManualUpiPayment,
   updateRestaurant,
   updateRestaurantUpiSettings,
 } from '@/lib/dataLayer';
+import {
+  isValidUtr,
+  mapUtrSubmissionError,
+  normalizeUtr,
+  type SaasPaymentRecord,
+} from '@/lib/manualUpi';
 import type { Entitlement } from '@/lib/entitlement';
 import { QRCodeSVG } from 'qrcode.react';
 import {
@@ -1215,22 +1223,34 @@ function SubscriptionSection({
   const [selectedPlan, setSelectedPlan] = useState<(typeof PLANS)[number] | null>(null);
   const [utrInput, setUtrInput] = useState('');
   const [submitError, setSubmitError] = useState<string | null>(null);
-  const [pendingRequests, setPendingRequests] = useState<
-    { id: string; planName: string; amountPaise: number; utr: string; ref: string; status: 'verification_pending'; createdAt: string }[]
-  >([]);
+  const [submitting, setSubmitting] = useState(false);
+  const [paymentHistory, setPaymentHistory] = useState<SaasPaymentRecord[]>([]);
+  const [historyLoading, setHistoryLoading] = useState(false);
   const [entitlementState, setEntitlementState] = useState<{
     source: 'server' | 'cache' | 'none';
     entitlement: Entitlement | null;
   }>({ source: 'none', entitlement: null });
+
+  const loadPayments = async () => {
+    setHistoryLoading(true);
+    try {
+      const res = await listSaasPayments(restaurantId);
+      setPaymentHistory(res.payments);
+    } finally {
+      setHistoryLoading(false);
+    }
+  };
 
   useEffect(() => {
     let active = true;
     fetchServerEntitlement(restaurantId).then((res) => {
       if (active) setEntitlementState(res);
     });
+    void loadPayments();
     return () => {
       active = false;
     };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [restaurantId]);
 
   const daysLeft = useMemo(() => {
@@ -1256,56 +1276,53 @@ function SubscriptionSection({
     }
   }, [selectedPlan, payeeUpiId, payeeName]);
 
-  const handleSubmitUtr = (e: React.FormEvent) => {
+  const handleSubmitUtr = async (e: React.FormEvent) => {
     e.preventDefault();
     setSubmitError(null);
-    const cleanUtr = utrInput.trim().replace(/\s+/g, '');
-    if (!selectedPlan || !paymentIntent) return;
-    if (!/^[a-zA-Z0-9]{8,22}$/.test(cleanUtr)) {
-      setSubmitError(
-        lang === 'hi'
-          ? 'सही 12 अंकों का UTR / रेफरेंस नंबर डालें।'
-          : 'Enter a valid alphanumeric UTR / reference number (8-22 chars).'
-      );
-      return;
-    }
-    if (pendingRequests.some((r) => r.utr.toLowerCase() === cleanUtr.toLowerCase())) {
-      setSubmitError(
-        lang === 'hi'
-          ? 'यह UTR पहले ही सबमिट किया जा चुका है।'
-          : 'This UTR has already been submitted.'
-      );
+    if (!selectedPlan || !paymentIntent || submitting) return;
+
+    const cleanUtr = normalizeUtr(utrInput);
+    if (!isValidUtr(cleanUtr)) {
+      setSubmitError(mapUtrSubmissionError('INVALID_UTR', lang));
       return;
     }
 
-    const submittedAt = new Date().toISOString();
-    setPendingRequests((prev) => [
-      {
-        id: crypto.randomUUID(),
-        planName: selectedPlan.name,
-        amountPaise: selectedPlan.pricePaise,
-        utr: cleanUtr,
-        ref: paymentIntent.transactionRef,
-        status: 'verification_pending',
-        createdAt: submittedAt,
-      },
-      ...prev,
-    ]);
-    navigate('/payment-status', {
-      state: {
-        planName: selectedPlan.name,
+    setSubmitting(true);
+    try {
+      // Server RPC verifies signed-in Owner + restaurant, reads price from public.plans,
+      // rejects duplicate UTR, saves status='created' & verification_state='verification_pending'.
+      // Plan is NEVER activated here.
+      const res = await submitManualUpiPayment({
+        planId: selectedPlan.id,
         billingCycle: 'monthly',
-        amountPaise: selectedPlan.pricePaise,
-        dhabaName: restaurant?.name ?? 'Dhaba Dost',
-        phone: restaurant?.phone ?? '',
         utr: cleanUtr,
-        ref: paymentIntent.transactionRef,
-        submittedAt,
-        status: 'verification_pending',
-      },
-    });
-    setUtrInput('');
-    setSelectedPlan(null);
+        referenceNote: paymentIntent.transactionRef,
+      });
+
+      if (!res.ok) {
+        setSubmitError(mapUtrSubmissionError(res.error, lang));
+        return;
+      }
+
+      setPaymentHistory((prev) => [res.payment, ...prev]);
+      setUtrInput('');
+      setSelectedPlan(null);
+      navigate('/payment-status', {
+        state: {
+          planName: selectedPlan.name,
+          billingCycle: res.payment.billing_cycle,
+          amountPaise: res.payment.amount_paise,
+          dhabaName: restaurant?.name ?? 'Dhaba Dost',
+          phone: restaurant?.phone ?? '',
+          utr: res.payment.utr ?? cleanUtr,
+          ref: res.payment.reference_note ?? paymentIntent.transactionRef,
+          submittedAt: res.payment.created_at,
+          status: 'verification_pending',
+        },
+      });
+    } finally {
+      setSubmitting(false);
+    }
   };
 
   return (
@@ -1414,40 +1431,74 @@ function SubscriptionSection({
             )}
             <button
               type="submit"
-              className="inline-flex min-h-[48px] w-full items-center justify-center rounded-xl bg-[#15803D] px-4 text-sm font-bold text-white hover:bg-[#166534]"
+              disabled={submitting}
+              className="inline-flex min-h-[48px] w-full items-center justify-center rounded-xl bg-[#15803D] px-4 text-sm font-bold text-white hover:bg-[#166534] disabled:opacity-60"
             >
-              {lang === 'hi' ? 'UTR सबमिट करें (Verification pending)' : 'Submit UTR for Verification'}
+              {submitting
+                ? lang === 'hi'
+                  ? 'सेव हो रहा है...'
+                  : 'Saving to server...'
+                : lang === 'hi'
+                  ? 'UTR सबमिट करें (Verification pending)'
+                  : 'Submit UTR for Verification'}
             </button>
           </form>
         </div>
       )}
 
-      {/* Pending Verification List */}
-      {pendingRequests.length > 0 && (
-        <div className="rounded-xl border border-[#E7E5E4] bg-white p-4 space-y-2">
+      {/* Database-Backed Payment History */}
+      <div className="rounded-xl border border-[#E7E5E4] bg-white p-4 space-y-2">
+        <div className="flex items-center justify-between gap-2">
           <h3 className="text-sm font-bold text-[#1C1917]">
-            {lang === 'hi' ? 'सबमिट किए गए पेमेंट' : 'Submitted Plan Payments'}
+            {lang === 'hi' ? 'सबमिट किए गए पेमेंट (Database)' : 'Payment History'}
           </h3>
-          {pendingRequests.map((req) => (
+          <button
+            type="button"
+            onClick={() => void loadPayments()}
+            className="text-xs font-bold text-[#C2410C] underline cursor-pointer"
+          >
+            {lang === 'hi' ? 'रिफ्रेश' : 'Refresh'}
+          </button>
+        </div>
+        {historyLoading ? (
+          <p className="text-xs text-[#57534E]">{t('loading', lang)}</p>
+        ) : paymentHistory.length === 0 ? (
+          <p className="text-xs text-[#57534E]">
+            {lang === 'hi' ? 'अभी कोई प्लान पेमेंट रिकॉर्ड नहीं मिला।' : 'No subscription payments recorded yet.'}
+          </p>
+        ) : (
+          paymentHistory.map((req) => (
             <div
               key={req.id}
               className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-[#E7E5E4] bg-[#FAFAF9] px-3 py-2.5"
             >
               <div>
                 <div className="text-sm font-bold text-[#1C1917]">
-                  {req.planName} · {formatRupees(req.amountPaise)}
+                  {req.plan_id.toUpperCase()} ({req.billing_cycle}) · {formatRupees(req.amount_paise)}
                 </div>
                 <div className="text-xs font-mono text-[#57534E]">
-                  UTR: {req.utr} · Ref: {req.ref}
+                  UTR: {req.utr ?? '—'} {req.reference_note ? `· Ref: ${req.reference_note}` : ''}
                 </div>
               </div>
-              <span className="rounded-md border border-[#B45309]/30 bg-[#FFFBEB] px-2.5 py-1 text-xs font-bold text-[#B45309]">
-                {lang === 'hi' ? 'वेरिफिकेशन बाकी (Verification pending)' : 'Verification pending'}
+              <span
+                className={`rounded-md border px-2.5 py-1 text-xs font-bold ${
+                  req.verification_state === 'confirmed' || req.verification_state === 'approved'
+                    ? 'border-[#15803D]/30 bg-[#F0FDF4] text-[#15803D]'
+                    : req.verification_state === 'rejected' || req.verification_state === 'revoked'
+                      ? 'border-[#B91C1C]/30 bg-[#FEF2F2] text-[#B91C1C]'
+                      : 'border-[#B45309]/30 bg-[#FFFBEB] text-[#B45309]'
+                }`}
+              >
+                {req.verification_state === 'verification_pending'
+                  ? lang === 'hi'
+                    ? 'वेरिफिकेशन बाकी (Verification pending)'
+                    : 'Verification pending'
+                  : req.verification_state}
               </span>
             </div>
-          ))}
-        </div>
-      )}
+          ))
+        )}
+      </div>
 
       {/* Plan Comparison Cards */}
       <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-4">

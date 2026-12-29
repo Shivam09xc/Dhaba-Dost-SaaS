@@ -14,6 +14,7 @@ import {
   finaliseBill,
   listStaff,
   recordKhataEntry,
+  sendKotForOrder,
 } from '../dataLayer';
 import type { Restaurant } from '@/types/domain';
 
@@ -68,6 +69,7 @@ beforeEach(async () => {
     db.order_items.clear(),
     db.kots.clear(),
     db.bills.clear(),
+    db.bill_counters.clear(),
     db.customers.clear(),
     db.khata_entries.clear(),
     db.expenses.clear(),
@@ -191,10 +193,17 @@ describe('offline bill creation', () => {
     const syncItems = await db.sync_queue
       .where('restaurant_id')
       .equals(rest.id)
-      .filter((q) => q.status === 'pending')
+      .filter((q) => q.status === 'pending' && q.table === 'bills' && q.operation === 'insert')
       .toArray();
     expect(syncItems).toHaveLength(20);
-    expect(syncItems.every((s) => s.table === 'bills' && s.operation === 'insert')).toBe(true);
+    // Orders, order_items, bill_counters, bills, and payments are ALL queued too
+    const allQueuedTables = new Set(
+      (await db.sync_queue.where('restaurant_id').equals(rest.id).toArray()).map((q) => q.table)
+    );
+    expect(allQueuedTables.has('orders')).toBe(true);
+    expect(allQueuedTables.has('order_items')).toBe(true);
+    expect(allQueuedTables.has('bill_counters')).toBe(true);
+    expect(allQueuedTables.has('payments')).toBe(true);
   });
 });
 
@@ -371,5 +380,288 @@ describe('udhaar & khata entries', () => {
     const credit = entries.find((e) => e.type === 'credit');
     expect(credit?.amount_paise).toBe(10000);
     expect(credit?.note).toBe('Cash received');
+  });
+
+  it('reverses udhaar balance and adds credit khata entry when cancelling a full or split-payment bill, only once', async () => {
+    const rest = makeRestaurant('rest-cancel-udhaar', 'Sher-e-Punjab', 'A');
+    await db.restaurants.add(rest);
+    const { item, variant } = await seedRestaurantMenu(rest.id);
+
+    const customer = await addCustomer({
+      restaurantId: rest.id,
+      name: 'Balwant Singh',
+      phone: '9988001122',
+    });
+
+    // Bill 1: Split payment (₹100 cash + ₹47 udhaar = ₹147)
+    const order1 = await createParcelOrder({ restaurantId: rest.id, createdBy: 'Owner' });
+    await addOrIncrementOrderItem({
+      restaurantId: rest.id,
+      orderId: order1.id,
+      item,
+      variant,
+      deltaQty: 1, // 14000 + 5% (700) = 14700
+    });
+    const bill1 = await finaliseBill({
+      restaurantId: rest.id,
+      orderId: order1.id,
+      discountPaise: 0,
+      payments: [
+        { mode: 'cash', amount_paise: 10000 },
+        {
+          mode: 'udhaar',
+          amount_paise: 4700,
+          customer_id: customer.id,
+          customer_name: customer.name,
+        },
+      ],
+      createdBy: 'Owner',
+    });
+
+    expect((await db.customers.get(customer.id))?.balance_paise).toBe(4700);
+
+    // Cancel bill1 concurrently twice — MUST reverse only ONCE
+    await Promise.all([
+      cancelBillWithReason({
+        restaurantId: rest.id,
+        billId: bill1.id,
+        reason: 'Customer cancelled order',
+        userId: 'owner-1',
+        userName: 'Owner',
+      }),
+      cancelBillWithReason({
+        restaurantId: rest.id,
+        billId: bill1.id,
+        reason: 'Double tap cancel',
+        userId: 'owner-1',
+        userName: 'Owner',
+      }),
+    ]);
+
+    expect((await db.customers.get(customer.id))?.balance_paise).toBe(0);
+    const khataAfterCancel = await db.khata_entries
+      .where('customer_id')
+      .equals(customer.id)
+      .toArray();
+    const credits = khataAfterCancel.filter((e) => e.type === 'credit');
+    expect(credits).toHaveLength(1);
+    expect(credits[0].amount_paise).toBe(4700); // Only udhaar portion reversed, NOT cash
+    expect(credits[0].bill_id).toBe(bill1.id);
+    expect(credits[0].note).toContain(bill1.bill_no);
+  });
+});
+
+describe('atomic per-device bill counter & no renumbering', () => {
+  it('uses independent sequential counters per (restaurant, FY, device_series) and never reuses cancelled numbers', async () => {
+    const restA = makeRestaurant('rest-counter', 'Highway Rasoi', 'A');
+    await db.restaurants.add(restA);
+    const { item, variant } = await seedRestaurantMenu(restA.id);
+
+    const makeOrderWithItem = async () => {
+      const o = await createParcelOrder({ restaurantId: restA.id, createdBy: 'Owner' });
+      await addOrIncrementOrderItem({
+        restaurantId: restA.id,
+        orderId: o.id,
+        item,
+        variant,
+        deltaQty: 1,
+      });
+      return o;
+    };
+
+    const o1 = await makeOrderWithItem();
+    const o2 = await makeOrderWithItem();
+    const o3 = await makeOrderWithItem();
+
+    const [b1, b2] = await Promise.all([
+      finaliseBill({
+        restaurantId: restA.id,
+        orderId: o1.id,
+        discountPaise: 0,
+        payments: [{ mode: 'cash', amount_paise: 14700 }],
+        createdBy: 'Owner',
+      }),
+      finaliseBill({
+        restaurantId: restA.id,
+        orderId: o2.id,
+        discountPaise: 0,
+        payments: [{ mode: 'cash', amount_paise: 14700 }],
+        createdBy: 'Owner',
+      }),
+    ]);
+
+    const fy = getFinancialYear();
+    expect(new Set([b1.bill_no, b2.bill_no])).toEqual(
+      new Set([`A/${fy}/00001`, `A/${fy}/00002`])
+    );
+
+    // Cancel bill 1 — bill 1 keeps its original bill_no, and bill 3 gets 00003 (never reused)
+    const originalB1No = b1.bill_no;
+    const cancelled = await cancelBillWithReason({
+      restaurantId: restA.id,
+      billId: b1.id,
+      reason: 'Mistake',
+      userId: 'owner-1',
+      userName: 'Owner',
+    });
+    expect(cancelled.bill_no).toBe(originalB1No);
+
+    const b3 = await finaliseBill({
+      restaurantId: restA.id,
+      orderId: o3.id,
+      discountPaise: 0,
+      payments: [{ mode: 'cash', amount_paise: 14700 }],
+      createdBy: 'Owner',
+    });
+    expect(b3.bill_no).toBe(`A/${fy}/00003`);
+
+    // Switching device_series to B starts its own counter at 00001
+    await db.restaurants.update(restA.id, { device_series: 'B' });
+    const o4 = await makeOrderWithItem();
+    const b4 = await finaliseBill({
+      restaurantId: restA.id,
+      orderId: o4.id,
+      discountPaise: 0,
+      payments: [{ mode: 'cash', amount_paise: 14700 }],
+      createdBy: 'Owner',
+    });
+    expect(b4.bill_no).toBe(`B/${fy}/00001`);
+
+    // No bill was deleted or renumbered
+    const allBills = await db.bills.where('restaurant_id').equals(restA.id).toArray();
+    expect(allBills).toHaveLength(4);
+    expect(allBills.find((b) => b.id === b1.id)?.bill_no).toBe(originalB1No);
+  });
+});
+
+describe('double-tap & two-tab concurrency safety', () => {
+  it('allows only one finaliseBill call to succeed when invoked twice concurrently on the same order', async () => {
+    const rest = makeRestaurant('rest-race-bill', 'Race Dhaba', 'A');
+    await db.restaurants.add(rest);
+    const { item, variant } = await seedRestaurantMenu(rest.id);
+
+    const order = await createParcelOrder({ restaurantId: rest.id, createdBy: 'Owner' });
+    await addOrIncrementOrderItem({
+      restaurantId: rest.id,
+      orderId: order.id,
+      item,
+      variant,
+      deltaQty: 1,
+    });
+
+    const results = await Promise.allSettled([
+      finaliseBill({
+        restaurantId: rest.id,
+        orderId: order.id,
+        discountPaise: 0,
+        payments: [{ mode: 'cash', amount_paise: 14700 }],
+        createdBy: 'Owner',
+      }),
+      finaliseBill({
+        restaurantId: rest.id,
+        orderId: order.id,
+        discountPaise: 0,
+        payments: [{ mode: 'cash', amount_paise: 14700 }],
+        createdBy: 'Owner',
+      }),
+    ]);
+
+    const fulfilled = results.filter((r) => r.status === 'fulfilled');
+    const rejected = results.filter((r) => r.status === 'rejected');
+    expect(fulfilled).toHaveLength(1);
+    expect(rejected).toHaveLength(1);
+    expect(await db.bills.where('restaurant_id').equals(rest.id).count()).toBe(1);
+  });
+
+  it('creates only one KOT when sendKotForOrder is invoked twice concurrently', async () => {
+    const rest = makeRestaurant('rest-race-kot', 'Kitchen Race Dhaba', 'A');
+    await db.restaurants.add(rest);
+    const { item, variant } = await seedRestaurantMenu(rest.id);
+
+    const order = await createParcelOrder({ restaurantId: rest.id, createdBy: 'Waiter' });
+    await addOrIncrementOrderItem({
+      restaurantId: rest.id,
+      orderId: order.id,
+      item,
+      variant,
+      deltaQty: 2,
+    });
+
+    const [k1, k2] = await Promise.all([
+      sendKotForOrder(order.id),
+      sendKotForOrder(order.id),
+    ]);
+
+    const created = [k1, k2].filter(Boolean);
+    expect(created).toHaveLength(1);
+    expect(await db.kots.where('order_id').equals(order.id).count()).toBe(1);
+  });
+});
+
+describe('payment sum validation & cash change separation', () => {
+  it('rejects underpayments, overpayments, and negative amounts, and keeps cash change separate', async () => {
+    const rest = makeRestaurant('rest-pay-val', 'Exact Pay Dhaba', 'A');
+    await db.restaurants.add(rest);
+    const { item, variant } = await seedRestaurantMenu(rest.id);
+
+    const order = await createParcelOrder({ restaurantId: rest.id, createdBy: 'Cashier' });
+    await addOrIncrementOrderItem({
+      restaurantId: rest.id,
+      orderId: order.id,
+      item,
+      variant,
+      deltaQty: 1, // total = 14700
+    });
+
+    // Underpayment rejected
+    await expect(
+      finaliseBill({
+        restaurantId: rest.id,
+        orderId: order.id,
+        discountPaise: 0,
+        payments: [{ mode: 'cash', amount_paise: 14600 }],
+        createdBy: 'Cashier',
+      })
+    ).rejects.toThrow(/match|less|exact/i);
+
+    // Overpayment in payments[] rejected
+    await expect(
+      finaliseBill({
+        restaurantId: rest.id,
+        orderId: order.id,
+        discountPaise: 0,
+        payments: [{ mode: 'cash', amount_paise: 20000 }],
+        createdBy: 'Cashier',
+      })
+    ).rejects.toThrow(/match|exceed|exact/i);
+
+    // Negative payment rejected
+    await expect(
+      finaliseBill({
+        restaurantId: rest.id,
+        orderId: order.id,
+        discountPaise: 0,
+        payments: [
+          { mode: 'cash', amount_paise: 20000 },
+          { mode: 'upi', amount_paise: -5300 },
+        ],
+        createdBy: 'Cashier',
+      })
+    ).rejects.toThrow(/positive|invalid|negative/i);
+
+    // Valid exact payment with separate cashTenderedPaise (₹200 given for ₹147 bill -> ₹53 change)
+    const bill = await finaliseBill({
+      restaurantId: rest.id,
+      orderId: order.id,
+      discountPaise: 0,
+      payments: [{ mode: 'cash', amount_paise: 14700 }],
+      cashTenderedPaise: 20000,
+      createdBy: 'Cashier',
+    });
+
+    const recordedSum = bill.payments.reduce((s, p) => s + p.amount_paise, 0);
+    expect(recordedSum).toBe(14700);
+    expect(bill.cash_tendered_paise).toBe(20000);
+    expect(bill.change_paise).toBe(5300);
   });
 });

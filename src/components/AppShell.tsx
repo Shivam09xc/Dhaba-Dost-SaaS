@@ -52,6 +52,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
 
   const [syncing, setSyncing] = useState(false);
   const [logoutWarnOpen, setLogoutWarnOpen] = useState(false);
+  const [failedSyncOpen, setFailedSyncOpen] = useState(false);
 
   const restaurant = useLiveQuery(
     () => (restaurantId ? db.restaurants.get(restaurantId) : undefined),
@@ -71,6 +72,19 @@ export function AppShell({ children }: { children: React.ReactNode }) {
       [restaurantId]
     ) ?? 0;
 
+  const failedItems =
+    useLiveQuery(
+      () =>
+        restaurantId
+          ? db.sync_queue
+              .where('restaurant_id')
+              .equals(restaurantId)
+              .filter((q) => q.status === 'failed')
+              .toArray()
+          : [],
+      [restaurantId]
+    ) ?? [];
+
   const role: Role = currentUser?.role ?? 'waiter';
   const desktopNav = NAV_ITEMS.filter((item) => item.roles.includes(role));
   const mobileNav = NAV_ITEMS.filter((item) => item.mobile && item.roles.includes(role));
@@ -79,7 +93,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
     if (!restaurantId || syncing) return;
     setSyncing(true);
     try {
-      await flushSyncQueue(restaurantId);
+      await flushSyncQueue(restaurantId, { forceRetry: true });
     } finally {
       setSyncing(false);
     }
@@ -198,6 +212,21 @@ export function AppShell({ children }: { children: React.ReactNode }) {
               )}
             </button>
 
+            {failedItems.length > 0 && (
+              <button
+                type="button"
+                onClick={() => setFailedSyncOpen(true)}
+                className="inline-flex items-center gap-1 min-h-[44px] px-2.5 rounded-xl border border-danger/30 bg-danger-soft text-danger text-xs font-bold cursor-pointer hover:bg-red-100"
+              >
+                <span className="hidden sm:inline">
+                  {language === 'hi' ? 'सिंक फेल' : 'Failed'}
+                </span>
+                <span className="tabular-nums px-1.5 py-0.5 rounded-full bg-danger text-white text-xs">
+                  {failedItems.length}
+                </span>
+              </button>
+            )}
+
             {/* Language toggle */}
             <button
               type="button"
@@ -250,6 +279,63 @@ export function AppShell({ children }: { children: React.ReactNode }) {
           })}
         </div>
       </nav>
+
+      {/* Failed Sync Items Modal */}
+      <Modal
+        open={failedSyncOpen}
+        onClose={() => setFailedSyncOpen(false)}
+        title={language === 'hi' ? 'सिंक में त्रुटि' : 'Failed Sync Items'}
+        closeLabel={language === 'hi' ? 'बंद करें' : 'Close'}
+        maxWidthClass="max-w-md"
+        footer={
+          <div className="flex flex-col sm:flex-row gap-2">
+            <Button
+              variant="secondary"
+              fullWidth
+              onClick={() => setFailedSyncOpen(false)}
+            >
+              {language === 'hi' ? 'बंद करें' : 'Close'}
+            </Button>
+            <Button
+              variant="primary"
+              fullWidth
+              disabled={syncing}
+              onClick={async () => {
+                await handleSync();
+              }}
+            >
+              <RefreshCw className={`w-4 h-4 ${syncing ? 'animate-spin' : ''}`} />
+              <span>{language === 'hi' ? 'दोबारा भेजें' : 'Retry Now'}</span>
+            </Button>
+          </div>
+        }
+      >
+        <div className="space-y-3">
+          <p className="text-sm text-muted">
+            {language === 'hi'
+              ? 'ये रिकॉर्ड अभी क्लाउड पर सेव नहीं हुए। इंटरनेट चेक करके दोबारा कोशिश करें।'
+              : 'These items could not be synced to the cloud yet. Check your connection and retry.'}
+          </p>
+          <div className="max-h-64 overflow-y-auto space-y-2">
+            {failedItems.map((item) => (
+              <div
+                key={item.id}
+                className="rounded-xl border border-danger/20 bg-danger-soft/50 p-3 text-xs space-y-1"
+              >
+                <div className="flex items-center justify-between font-bold text-ink">
+                  <span className="uppercase">{item.table}</span>
+                  <span className="tabular-nums text-danger">
+                    {language === 'hi' ? `कोशिश ${item.attempts}` : `Attempts: ${item.attempts}`}
+                  </span>
+                </div>
+                <div className="text-danger break-words">
+                  {item.last_error || (language === 'hi' ? 'नेटवर्क एरर' : 'Network error')}
+                </div>
+              </div>
+            ))}
+          </div>
+        </div>
+      </Modal>
 
       {/* Pending sync warning modal before logout */}
       <Modal

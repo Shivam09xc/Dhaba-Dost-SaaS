@@ -180,6 +180,8 @@ export interface Bill {
   gst_mode: GstMode;
   round_off_paise: number;
   total_paise: number;
+  cash_tendered_paise?: number;
+  change_paise?: number;
   status: BillStatus;
   cancel_reason?: string;
   cancelled_by?: string;
@@ -196,6 +198,15 @@ export interface Customer {
   phone: string;
   balance_paise: number; // positive = customer owes dhaba (udhaar)
   created_at: string;
+}
+
+export interface BillCounter {
+  id: string; // `${restaurant_id}|${financial_year}|${device_series}`
+  restaurant_id: string;
+  financial_year: string;
+  device_series: string;
+  last_number: number;
+  updated_at: string;
 }
 
 export interface KhataEntry {
@@ -274,5 +285,6 @@ export interface SyncQueueItem {
   status: 'pending' | 'syncing' | 'synced' | 'failed';
   attempts: number;
   last_error?: string;
+  next_retry_at?: string;
   created_at: string;
 }

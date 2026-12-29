@@ -359,6 +359,8 @@ export function PaymentPage() {
               : formatRupees(discountPaise)
             : '',
         payments,
+        cashTenderedPaise:
+          !splitMode && mode === 'cash' ? cashReceivedPaise : undefined,
         createdBy: currentUser?.name ?? 'Staff',
         gstModeOverride: effectiveGstMode,
       });

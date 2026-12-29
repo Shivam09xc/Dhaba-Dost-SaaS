@@ -2,6 +2,7 @@ import Dexie, { type Table } from 'dexie';
 import type {
   AuditLog,
   Bill,
+  BillCounter,
   Category,
   Customer,
   DayClosing,
@@ -31,6 +32,7 @@ export class DhabaDostDB extends Dexie {
   order_items!: Table<OrderItem, string>;
   kots!: Table<Kot, string>;
   bills!: Table<Bill, string>;
+  bill_counters!: Table<BillCounter, string>;
   customers!: Table<Customer, string>;
   khata_entries!: Table<KhataEntry, string>;
   expenses!: Table<Expense, string>;
@@ -61,6 +63,10 @@ export class DhabaDostDB extends Dexie {
       day_closings: 'id, restaurant_id, date',
       audit_logs: 'id, restaurant_id, record_id, created_at',
       sync_queue: 'id, restaurant_id, table, status, created_at',
+    });
+
+    this.version(2).stores({
+      bill_counters: 'id, restaurant_id, financial_year, device_series',
     });
   }
 }

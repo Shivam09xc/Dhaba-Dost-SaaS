@@ -7,7 +7,7 @@ describe('syncMapper', () => {
     expect(resolveSupabaseTable('bills')).toBe('bills');
   });
 
-  it('strips local-only fields from bills before pushing to Supabase', () => {
+  it('preserves migration-0013 bill columns and strips embedded payments array (synced to child table)', () => {
     const { table, row } = mapRecordForSupabase('bills', {
       id: 'bill-1',
       restaurant_id: 'rest-1',
@@ -22,7 +22,6 @@ describe('syncMapper', () => {
       total_paise: 20000,
       status: 'final',
       created_at: '2026-12-27T10:00:00.000Z',
-      // local-only fields that do NOT exist on public.bills
       table_label: 'T1',
       order_type: 'dine_in',
       items: [],
@@ -36,14 +35,15 @@ describe('syncMapper', () => {
     expect(table).toBe('bills');
     expect(row.bill_no).toBe('A/26-27/00001');
     expect(row.total_paise).toBe(20000);
-    expect(row).not.toHaveProperty('table_label');
-    expect(row).not.toHaveProperty('items');
+    expect(row).toHaveProperty('table_label', 'T1');
+    expect(row).toHaveProperty('items');
+    expect(row).toHaveProperty('taxable_paise', 19000);
+    expect(row).toHaveProperty('created_by_name', 'Rajesh');
     expect(row).not.toHaveProperty('payments');
-    expect(row).not.toHaveProperty('taxable_paise');
     expect(row).not.toHaveProperty('created_by');
   });
 
-  it('strips local-only fields from restaurants, kots, and audit_logs', () => {
+  it('preserves migration-0013 fields on restaurants, kots, and audit_logs and strips non-UUID user_id', () => {
     const rest = mapRecordForSupabase('restaurants', {
       id: 'r1',
       name: 'Dhaba',
@@ -53,9 +53,9 @@ describe('syncMapper', () => {
       updated_at: '2026-12-27T10:00:00.000Z',
     });
     expect(rest.row).toHaveProperty('upi_id', 'd@upi');
-    expect(rest.row).not.toHaveProperty('onboarded');
-    expect(rest.row).not.toHaveProperty('upi_payee_name');
-    expect(rest.row).not.toHaveProperty('updated_at');
+    expect(rest.row).toHaveProperty('onboarded', true);
+    expect(rest.row).toHaveProperty('upi_payee_name', 'Dhaba Payee');
+    expect(rest.row).toHaveProperty('updated_at');
 
     const kot = mapRecordForSupabase('kots', {
       id: 'k1',
@@ -67,8 +67,8 @@ describe('syncMapper', () => {
       items: [{ name: 'Chai' }],
       updated_at: '2026-12-27T10:00:00.000Z',
     });
-    expect(kot.row).not.toHaveProperty('table_label');
-    expect(kot.row).not.toHaveProperty('items');
+    expect(kot.row).toHaveProperty('table_label', 'T1');
+    expect(kot.row).toHaveProperty('items');
 
     const audit = mapRecordForSupabase('audit_logs', {
       id: 'a1',
@@ -81,6 +81,7 @@ describe('syncMapper', () => {
       detail: 'wrong entry',
     });
     expect(audit.row).toHaveProperty('action', 'cancel_bill');
-    expect(audit.row).not.toHaveProperty('user_name');
+    expect(audit.row).toHaveProperty('user_name', 'Rajesh');
+    expect(audit.row).not.toHaveProperty('user_id');
   });
 });

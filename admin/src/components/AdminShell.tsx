@@ -4,7 +4,9 @@ import {
   CreditCard,
   LayoutDashboard,
   Layers,
+  LogOut,
   Menu,
+  RefreshCw,
   Search,
   ShieldCheck,
   Store,
@@ -22,6 +24,9 @@ interface AdminShellProps {
   globalSearch: string;
   onGlobalSearchChange: (value: string) => void;
   onGlobalSearchSubmit: () => void;
+  onRefresh: () => void;
+  onSignOut: () => void;
+  loading: boolean;
   children: ReactNode;
 }
 
@@ -45,16 +50,14 @@ export function AdminShell({
   globalSearch,
   onGlobalSearchChange,
   onGlobalSearchSubmit,
+  onRefresh,
+  onSignOut,
+  loading,
   children,
 }: AdminShellProps) {
   const [drawerOpen, setDrawerOpen] = useState(false);
-  const admins = useAdminStore((s) => s.admins);
-  const currentAdminId = useAdminStore((s) => s.currentAdminId);
-  const setCurrentAdmin = useAdminStore((s) => s.setCurrentAdmin);
-
-  const currentAdmin =
-    admins.find((a) => a.id === currentAdminId) ?? admins[0];
-  const roleMeta = ROLE_META[currentAdmin.role];
+  const currentAdmin = useAdminStore((s) => s.currentAdmin);
+  const roleMeta = currentAdmin ? ROLE_META[currentAdmin.role] : ROLE_META.viewer;
 
   const handleNavClick = (section: NavSection) => {
     onNavigate(section);
@@ -186,30 +189,35 @@ export function AdminShell({
               <span>2FA Required (TOTP)</span>
             </div>
 
-            {/* Admin Switcher / Role Badge */}
+            {/* Signed-in Admin + Refresh + Sign Out */}
             <div className="flex items-center gap-2">
-              <label htmlFor="admin-switcher" className="sr-only">
-                Active Admin
-              </label>
-              <select
-                id="admin-switcher"
-                value={currentAdminId}
-                onChange={(e) => setCurrentAdmin(e.target.value)}
-                className="min-h-[44px] rounded border border-[#D6D3D1] bg-white px-2.5 text-sm font-medium text-[#1C1917]"
+              <button
+                type="button"
+                onClick={onRefresh}
+                disabled={loading}
+                className="inline-flex min-h-[44px] items-center gap-1.5 rounded border border-[#D6D3D1] bg-white px-3 text-xs font-semibold text-[#1C1917] hover:bg-[#F5F5F4] disabled:opacity-60"
               >
-                {admins
-                  .filter((a) => a.active)
-                  .map((a) => (
-                    <option key={a.id} value={a.id}>
-                      {a.name}
-                    </option>
-                  ))}
-              </select>
-              <span
-                className={`hidden rounded border px-2.5 py-1 text-xs font-semibold md:inline-flex ${roleMeta.badgeClass}`}
+                <RefreshCw className={`h-3.5 w-3.5 ${loading ? 'animate-spin' : ''}`} />
+                <span className="hidden sm:inline">Refresh</span>
+              </button>
+              <div className="hidden items-center gap-2 rounded border border-[#E7E5E4] bg-[#FAFAF9] px-2.5 py-1.5 md:flex">
+                <span className="max-w-[140px] truncate text-xs font-semibold text-[#1C1917]">
+                  {currentAdmin?.name ?? 'Admin'}
+                </span>
+                <span
+                  className={`inline-flex rounded border px-2 py-0.5 text-[11px] font-semibold ${roleMeta.badgeClass}`}
+                >
+                  {roleMeta.label}
+                </span>
+              </div>
+              <button
+                type="button"
+                onClick={onSignOut}
+                className="inline-flex min-h-[44px] items-center gap-1.5 rounded border border-[#E7E5E4] bg-white px-3 text-xs font-semibold text-[#57534E] hover:bg-[#FEF2F2] hover:text-[#B91C1C]"
               >
-                {roleMeta.label}
-              </span>
+                <LogOut className="h-3.5 w-3.5" />
+                <span className="hidden sm:inline">Sign Out</span>
+              </button>
             </div>
           </div>
         </header>

@@ -394,8 +394,8 @@ export function AdminsPage() {
             </div>
           </div>
         }
-        onConfirm={(reason) => {
-          const result = inviteAdminByEmail(resolvedAssignEmail, assignRole, reason);
+        onConfirm={async (reason) => {
+          const result = await inviteAdminByEmail(resolvedAssignEmail, assignRole, reason);
           setAssignOpen(false);
           if (!result.ok) {
             setBannerError(result.error ?? 'Could not assign role.');
@@ -437,9 +437,9 @@ export function AdminsPage() {
             </select>
           </div>
         }
-        onConfirm={(reason) => {
+        onConfirm={async (reason) => {
           if (!roleAdmin) return;
-          const result = changeAdminRole(roleAdmin.id, nextRole, reason);
+          const result = await changeAdminRole(roleAdmin.id, nextRole, reason);
           setRoleAdmin(null);
           if (!result.ok) {
             setBannerError(result.error ?? 'Cannot update role.');
@@ -464,9 +464,9 @@ export function AdminsPage() {
         confirmLabel={togglingAdmin?.active ? 'Disable Admin' : 'Enable Admin'}
         oldPreview={togglingAdmin?.active ? 'active' : 'disabled'}
         newPreview={togglingAdmin?.active ? 'disabled' : 'active'}
-        onConfirm={(reason) => {
+        onConfirm={async (reason) => {
           if (!togglingAdmin) return;
-          const result = toggleAdminActive(togglingAdmin.id, reason);
+          const result = await toggleAdminActive(togglingAdmin.id, reason);
           setTogglingAdmin(null);
           if (!result.ok) {
             setBannerError(result.error ?? 'Cannot update admin status.');
@@ -492,9 +492,9 @@ export function AdminsPage() {
             : ''
         }
         newPreview="removed from platform admins"
-        onConfirm={(reason) => {
+        onConfirm={async (reason) => {
           if (!removingAdmin) return;
-          const result = removeAdmin(removingAdmin.id, reason);
+          const result = await removeAdmin(removingAdmin.id, reason);
           setRemovingAdmin(null);
           if (!result.ok) {
             setBannerError(result.error ?? 'Cannot remove admin.');

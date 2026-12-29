@@ -62,17 +62,34 @@ export interface CustomerRecord {
   timeline: CustomerEvent[];
 }
 
+export type PaymentVerificationState =
+  | 'pending'
+  | 'verification_pending'
+  | 'provisional'
+  | 'confirmed'
+  | 'approved'
+  | 'manual_review'
+  | 'rejected'
+  | 'revoked';
+
 export interface PaymentRecord {
   id: string;
   customerId: string;
   dhabaName: string;
   planCode: PlanCode;
+  billingCycle?: 'monthly' | 'yearly';
   amountPaise: number;
   method: PaymentMethod;
   status: PaymentStatus;
+  verificationState?: PaymentVerificationState;
+  utr?: string | null;
   reference: string;
   note: string;
+  reviewReason?: string | null;
+  approvedAt?: string | null;
+  approvedBy?: string | null;
   paidAt: string;
+  createdAt?: string;
   recordedBy: string;
 }
 

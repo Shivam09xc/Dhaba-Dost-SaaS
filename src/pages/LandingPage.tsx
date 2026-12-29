@@ -31,7 +31,8 @@ import {
   X,
   Zap,
 } from 'lucide-react';
-import { PLANS } from '@/lib/dataLayer';
+import { PLANS, submitManualUpiPayment } from '@/lib/dataLayer';
+import { isValidUtr, mapUtrSubmissionError, normalizeUtr } from '@/lib/manualUpi';
 import { formatRupees } from '@/lib/billing';
 import { localUpiQrProvider } from '@/lib/paymentProvider';
 import { useAppStore } from '@/store/useAppStore';
@@ -92,6 +93,7 @@ export function LandingPage() {
   const [phone, setPhone] = useState('');
   const [utr, setUtr] = useState('');
   const [formError, setFormError] = useState<string | null>(null);
+  const [submittingPay, setSubmittingPay] = useState(false);
 
   // Interactive Live Mini-POS state
   const [demoCart, setDemoCart] = useState<Record<string, number>>({ dal: 1, roti: 2 });
@@ -171,14 +173,14 @@ export function LandingPage() {
     });
   };
 
-  const handleSubmitPayment = (e: React.FormEvent) => {
+  const handleSubmitPayment = async (e: React.FormEvent) => {
     e.preventDefault();
     setFormError(null);
-    if (!selectedPlan || !paymentIntent) return;
+    if (!selectedPlan || !paymentIntent || submittingPay) return;
 
     const cleanName = dhabaName.trim();
     const cleanPhone = phone.replace(/\D/g, '');
-    const cleanUtr = utr.trim().replace(/\s+/g, '');
+    const cleanUtr = normalizeUtr(utr);
 
     if (cleanName.length < 2) {
       setFormError(lang === 'hi' ? 'अपने ढाबे का नाम लिखें।' : 'Please enter your dhaba name.');
@@ -190,28 +192,43 @@ export function LandingPage() {
       );
       return;
     }
-    if (!/^[a-zA-Z0-9]{8,22}$/.test(cleanUtr)) {
-      setFormError(
-        lang === 'hi'
-          ? 'सही 12 अंकों का UTR / रेफरेंस नंबर डालें।'
-          : 'Enter a valid alphanumeric UTR / reference number (8-22 chars).'
-      );
+    if (!isValidUtr(cleanUtr)) {
+      setFormError(mapUtrSubmissionError('INVALID_UTR', lang));
       return;
     }
 
-    navigate('/payment-status', {
-      state: {
-        planName: selectedPlan.name,
+    setSubmittingPay(true);
+    try {
+      // Server RPC requires signed-in owner + restaurant, computes price from public.plans,
+      // rejects duplicate UTRs, and saves status='created' / verification_state='verification_pending'.
+      const res = await submitManualUpiPayment({
+        planId: selectedPlan.id,
         billingCycle,
-        amountPaise: paymentIntent.amountPaise,
-        dhabaName: cleanName,
-        phone: cleanPhone,
         utr: cleanUtr,
-        ref: paymentIntent.transactionRef,
-        submittedAt: new Date().toISOString(),
-        status: 'verification_pending',
-      },
-    });
+        referenceNote: `${paymentIntent.transactionRef} | ${cleanName} | ${cleanPhone}`,
+      });
+
+      if (!res.ok) {
+        setFormError(mapUtrSubmissionError(res.error, lang));
+        return;
+      }
+
+      navigate('/payment-status', {
+        state: {
+          planName: selectedPlan.name,
+          billingCycle: res.payment.billing_cycle,
+          amountPaise: res.payment.amount_paise,
+          dhabaName: cleanName,
+          phone: cleanPhone,
+          utr: res.payment.utr ?? cleanUtr,
+          ref: paymentIntent.transactionRef,
+          submittedAt: res.payment.created_at,
+          status: 'verification_pending',
+        },
+      });
+    } finally {
+      setSubmittingPay(false);
+    }
   };
 
   const spotlights = [
