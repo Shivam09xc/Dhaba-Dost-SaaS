@@ -13,7 +13,12 @@ import {
   UtensilsCrossed,
 } from 'lucide-react';
 import { db } from '@/lib/db';
-import { importDhabaTemplate, PLANS, updateRestaurant } from '@/lib/dataLayer';
+import {
+  importDhabaTemplate,
+  PLANS,
+  submitManualUpiPayment,
+  updateRestaurant,
+} from '@/lib/dataLayer';
 import { formatRupees } from '@/lib/billing';
 import { APP_CONFIG } from '@/lib/appConfig';
 import { localUpiQrProvider } from '@/lib/paymentProvider';
@@ -112,9 +117,24 @@ export function OnboardingPage() {
       );
       return;
     }
-    await updateRestaurant(restaurantId, { plan_id: selectedPlan.id });
-    setPaymentSubmitted(true);
-    setStep(2);
+    setSaving(true);
+    try {
+      const res = await submitManualUpiPayment({
+        planId: selectedPlan.id,
+        billingCycle,
+        utr: cleanUtr,
+        referenceNote: `Onboarding ${selectedPlan.id} ${billingCycle}`,
+      });
+      if (!res.ok) {
+        setUtrError(res.error);
+        return;
+      }
+      // Never mutate plan_id on the client — admin approval activates the plan on the server.
+      setPaymentSubmitted(true);
+      setStep(2);
+    } finally {
+      setSaving(false);
+    }
   };
 
   const handleStartFreeTrial = async () => {

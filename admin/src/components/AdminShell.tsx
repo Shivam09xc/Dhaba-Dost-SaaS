@@ -180,13 +180,13 @@ export function AdminShell({
               </button>
             </form>
 
-            {/* Mandatory TOTP 2FA Badge */}
+            {/* TOTP 2FA Status Badge (honest until AAL2 enforcement is enabled) */}
             <div
-              title="Authenticator app 2FA (TOTP) cannot be turned off for platform admins."
-              className="hidden items-center gap-1.5 rounded border border-[#BBF7D0] bg-[#F0FDF4] px-2.5 py-1.5 text-xs font-semibold text-[#15803D] sm:inline-flex"
+              title="Enable and enforce Supabase Auth TOTP (aal2) before production go-live."
+              className="hidden items-center gap-1.5 rounded border border-[#FDE68A] bg-[#FFFBEB] px-2.5 py-1.5 text-xs font-semibold text-[#B45309] sm:inline-flex"
             >
               <ShieldCheck className="h-4 w-4 shrink-0" />
-              <span>2FA Required (TOTP)</span>
+              <span>2FA Recommended (TOTP)</span>
             </div>
 
             {/* Signed-in Admin + Refresh + Sign Out */}

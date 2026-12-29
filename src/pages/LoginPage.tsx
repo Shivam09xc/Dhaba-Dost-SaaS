@@ -122,7 +122,11 @@ export function LoginPage() {
     if (!selectedStaffId && staff.length > 0) {
       setSelectedStaffId(staff[0].id);
     }
-  }, [staff, selectedStaffId]);
+    // Fresh real-mode setup has zero staff users — guide user straight to Owner Login
+    if (staff.length === 0 && !profileOpen) {
+      setLoginTab('owner');
+    }
+  }, [staff, selectedStaffId, profileOpen]);
 
   // Detect returning Google OAuth (or existing Supabase Auth) session automatically
   // and open the First-Login Profile Setup screen instead of dumping back to Staff PIN.

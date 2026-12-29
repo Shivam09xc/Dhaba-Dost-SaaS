@@ -9,7 +9,7 @@
 [![Tailwind CSS v4](https://img.shields.io/badge/Tailwind_CSS-v4-EA580C?style=for-the-badge&logo=tailwindcss&logoColor=white)](https://tailwindcss.com)
 [![Offline First](https://img.shields.io/badge/Offline--First-Dexie_IndexedDB-15803D?style=for-the-badge&logo=indexeddb&logoColor=white)](https://dexie.org)
 [![Supabase RLS](https://img.shields.io/badge/Supabase-Postgres_+_RLS-1C1917?style=for-the-badge&logo=supabase&logoColor=white)](https://supabase.com)
-[![Tests](https://img.shields.io/badge/Vitest-76%2F76_Passing-15803D?style=for-the-badge&logo=vitest&logoColor=white)](https://vitest.dev)
+[![Tests](https://img.shields.io/badge/Vitest-103%2F103_Passing-15803D?style=for-the-badge&logo=vitest&logoColor=white)](https://vitest.dev)
 [![License: MIT](https://img.shields.io/badge/License-MIT-B45309?style=for-the-badge)](LICENSE)
 
 <br/>
@@ -183,8 +183,9 @@ Dhaba-Dost-SaaS/
 ├── admin/                      # Standalone Super Admin Control Panel (React + Vite + Tailwind v4)
 │   └── src/pages/              # Dashboard, Leads, Customers, CustomerDetail, Plans, Payments, AuditLog, Admins
 ├── supabase/
-│   ├── migrations/             # Additive, idempotent SQL migrations (0001 → 0006)
-│   └── functions/              # Edge Functions (admin-action, razorpay-webhook, dodo-create-checkout, dodo-webhook)
+│   ├── migrations/             # Additive, idempotent SQL migrations (0001 → 0013)
+│   ├── tests/                  # SQL verification tests (security, manual UPI, admin approval)
+│   └── functions/              # Edge Functions (admin-action, dodo-create-checkout, dodo-webhook; razorpay-webhook disabled)
 └── docs/
     ├── blueprint.md            # Source of truth product & system blueprint
     ├── subscription.md         # Subscription control architecture
@@ -207,19 +208,20 @@ npm install
 cp .env.example .env   # Add VITE_SUPABASE_URL & VITE_SUPABASE_ANON_KEY (public publishable key only)
 npm run dev            # Opens http://127.0.0.1:5173
 ```
-**Demo Staff PINs (Offline Seed):** Owner `1234` · Cashier `2222` · Waiter `3333` · Kitchen `4444`
+**Demo Mode (Opt-in):** Set `VITE_DEMO_MODE=true` in `.env` (or `localStorage.setItem('dd_demo_mode', 'true')`) to seed sample data and demo PINs (Owner `1234` · Cashier `2222` · Waiter `3333` · Kitchen `4444`). Real mode starts clean with a unique UUID and Owner login.
 
 ### 2. Run Super Admin Panel (`admin/`)
 ```bash
 cd admin
 npm install
+cp .env.example .env   # Add VITE_SUPABASE_URL & VITE_SUPABASE_ANON_KEY (publishable key only)
 npm run dev            # Opens http://127.0.0.1:5174
 ```
 
 ### 3. Run Checks & Tests
 ```bash
 npm run typecheck      # Strict TypeScript check
-npm test               # 76/76 unit, RBAC, tenant-isolation & offline bill tests
+npm test               # 103/103 unit, RBAC, sync, webhook & PBKDF2 PIN tests
 npm run build          # Code-split production build (dist/)
 ```
 
@@ -233,9 +235,14 @@ npm run build          # Code-split production build (dist/)
 | `authRolesLeads.test.ts` | Platform/Dhaba RBAC, wrong PIN lockout, removed user, cross-tenant block, last admin/owner guards | ✅ 17/17 |
 | `paymentProvider.test.ts` | UPI ID/payee validation, integer paise formatting, unique alphanumeric `tr`, owner-only audit log | ✅ 12/12 |
 | `entitlement.test.ts` | Priority order, free grant expiry, 7-day grace period, offline cache TTL | ✅ 12/12 |
-| `dataLayer.test.ts` | FY boundary, tenant isolation, 20 offline bills zero duplicates, cancel-with-reason audit log, khata | ✅ 7/7 |
+| `dataLayer.test.ts` | FY boundary, tenant isolation, 20 offline bills, cancel udhaar reversal, atomic counters, double-tap races, exact payment sums | ✅ 12/12 |
+| `syncComplete.test.ts` | Migration 0013 columns, parent→child flush order, backoff, unconfigured safety, UUID migration | ✅ 6/6 |
+| `adminPermissions.test.ts` | Server-side admin role matrix (`viewer` / `support` / legacy `admin` / `super_admin`) | ✅ 5/5 |
+| `dodoWebhook.test.ts` | Sample Dodo payloads, failed-webhook retry, amount/currency check, `current_period_start` | ✅ 4/4 |
+| `manualUpiPayment.test.ts` | UTR normalization, validation & duplicate Hindi/English error mapping | ✅ 4/4 |
+| `pinHash.test.ts` | Per-user salted PBKDF2 hashing, legacy SHA-256 detection & auto-upgrade on login | ✅ 3/3 |
 | `syncMapper.test.ts` | Local Dexie → Postgres column mapping & `dining_tables` → `tables` mapping | ✅ 3/3 |
-| **Total** | **All Core Logic & Security Suites** | **✅ 76/76** |
+| **Total** | **All Core Logic, Sync, Payment & Security Suites** | **✅ 103/103** |
 
 ---
 

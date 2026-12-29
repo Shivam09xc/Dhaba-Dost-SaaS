@@ -30,6 +30,7 @@ import {
   moveStock,
   PLANS,
   recordKhataEntry,
+  restoreFromCloud,
   signInCloudOwner,
   signOutCloudOwner,
   submitManualUpiPayment,
@@ -753,6 +754,27 @@ function SettingsSection({
   const [cloudPassword, setCloudPassword] = useState('');
   const [cloudSessionEmail, setCloudSessionEmail] = useState<string | null>(null);
   const [cloudStatusMsg, setCloudStatusMsg] = useState<string | null>(null);
+  const [restoringCloud, setRestoringCloud] = useState(false);
+
+  const handleRestoreFromCloud = async () => {
+    if (!restaurantId || restoringCloud) return;
+    setRestoringCloud(true);
+    setCloudStatusMsg(null);
+    try {
+      const res = await restoreFromCloud(restaurantId);
+      if (!res.ok) {
+        setCloudStatusMsg(res.error);
+      } else {
+        setCloudStatusMsg(
+          lang === 'hi'
+            ? `क्लाउड से ${res.restoredCount} रिकॉर्ड रीस्टोर हो गए।`
+            : `Restored ${res.restoredCount} records from cloud.`
+        );
+      }
+    } finally {
+      setRestoringCloud(false);
+    }
+  };
 
   useEffect(() => {
     getCloudSession().then((sess) => {
@@ -1081,13 +1103,29 @@ function SettingsSection({
         {cloudSessionEmail ? (
           <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-[#E7E5E4] bg-[#FAFAF9] px-3 py-2.5">
             <span className="text-sm font-semibold text-[#1C1917]">{cloudSessionEmail}</span>
-            <button
-              type="button"
-              onClick={() => void handleCloudSignOut()}
-              className="min-h-[44px] rounded-xl border border-[#E7E5E4] bg-white px-4 text-sm font-bold text-[#B91C1C]"
-            >
-              {t('logout', lang)}
-            </button>
+            <div className="flex flex-wrap items-center gap-2">
+              <button
+                type="button"
+                disabled={restoringCloud}
+                onClick={() => void handleRestoreFromCloud()}
+                className="min-h-[44px] rounded-xl border border-[#C2410C]/30 bg-[#FFF7ED] px-4 text-sm font-bold text-[#C2410C] disabled:opacity-60"
+              >
+                {restoringCloud
+                  ? lang === 'hi'
+                    ? 'रीस्टोर हो रहा...'
+                    : 'Restoring...'
+                  : lang === 'hi'
+                    ? 'क्लाउड से रीस्टोर'
+                    : 'Restore from Cloud'}
+              </button>
+              <button
+                type="button"
+                onClick={() => void handleCloudSignOut()}
+                className="min-h-[44px] rounded-xl border border-[#E7E5E4] bg-white px-4 text-sm font-bold text-[#B91C1C]"
+              >
+                {t('logout', lang)}
+              </button>
+            </div>
           </div>
         ) : (
           <form onSubmit={(e) => void handleCloudSignIn(e)} className="grid grid-cols-1 gap-2 sm:grid-cols-3">
