@@ -2231,3 +2231,67 @@ export async function setOwnerPin(params: {
 
   return { ok: true };
 }
+
+// ── Dodo Payments Checkout Session (TEST MODE ONLY) ────────────────────────────
+
+export async function startDodoCheckout(params: {
+  restaurantId: string;
+  planId: PlanId;
+  billingCycle: 'monthly' | 'yearly';
+  customerEmail: string;
+  customerName: string;
+  returnUrl?: string;
+}): Promise<
+  | { ok: true; checkoutUrl: string; sessionId: string; environment: string }
+  | { ok: false; error: string }
+> {
+  if (typeof navigator !== 'undefined' && !navigator.onLine) {
+    return { ok: false, error: 'OFFLINE' };
+  }
+  if (!isSupabaseConfigured || !supabase) {
+    return { ok: false, error: 'NOT_CONFIGURED' };
+  }
+
+  try {
+    const { data, error } = await supabase.functions.invoke('dodo-create-checkout', {
+      body: {
+        restaurant_id: params.restaurantId,
+        plan_id: params.planId,
+        billing_cycle: params.billingCycle,
+        customer_email: params.customerEmail,
+        customer_name: params.customerName,
+        return_url:
+          params.returnUrl || `${window.location.origin}/payment-status`,
+      },
+    });
+
+    if (error) {
+      return { ok: false, error: error.message || 'Checkout creation failed' };
+    }
+
+    const payload = (data ?? {}) as {
+      checkout_url?: string;
+      session_id?: string;
+      environment?: string;
+      error?: string;
+    };
+    if (payload.error) {
+      return { ok: false, error: payload.error };
+    }
+    if (!payload.checkout_url) {
+      return { ok: false, error: 'Missing checkout_url from Dodo Payments' };
+    }
+
+    return {
+      ok: true,
+      checkoutUrl: payload.checkout_url,
+      sessionId: payload.session_id ?? '',
+      environment: payload.environment ?? 'test_mode',
+    };
+  } catch (err) {
+    return {
+      ok: false,
+      error: err instanceof Error ? err.message : 'Checkout creation failed',
+    };
+  }
+}

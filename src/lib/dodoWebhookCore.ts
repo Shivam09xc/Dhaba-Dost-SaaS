@@ -121,3 +121,31 @@ export function buildDodoSubscriptionUpsert(params: {
     updated_at: params.nowIso,
   };
 }
+
+export type DodoLifecycleAction =
+  | 'extend_and_activate'
+  | 'sync_active_no_extend'
+  | 'mark_past_due'
+  | 'mark_cancelled'
+  | 'ignore';
+
+/**
+ * Single source of truth for Dodo webhook lifecycle mapping.
+ * CRITICAL: ONLY `payment.succeeded` extends `subscriptions.valid_till`.
+ */
+export function resolveDodoEventAction(eventType: string): DodoLifecycleAction {
+  switch (eventType) {
+    case 'payment.succeeded':
+      return 'extend_and_activate';
+    case 'subscription.active':
+    case 'subscription.renewed':
+      return 'sync_active_no_extend';
+    case 'subscription.on_hold':
+      return 'mark_past_due';
+    case 'subscription.cancelled':
+    case 'subscription.expired':
+      return 'mark_cancelled';
+    default:
+      return 'ignore';
+  }
+}

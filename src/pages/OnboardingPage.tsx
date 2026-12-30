@@ -15,9 +15,11 @@ import {
 import { db } from '@/lib/db';
 import {
   formatUserFacingError,
+  getCloudSession,
   importDhabaTemplate,
   PLANS,
   setOwnerPin,
+  startDodoCheckout,
   submitManualUpiPayment,
   updateRestaurant,
 } from '@/lib/dataLayer';
@@ -54,6 +56,34 @@ export function OnboardingPage() {
   const [saving, setSaving] = useState(false);
   const [ownerPinInput, setOwnerPinInput] = useState('');
   const [ownerPinMsg, setOwnerPinMsg] = useState<string | null>(null);
+  const [dodoBusy, setDodoBusy] = useState(false);
+
+  const handlePayWithDodo = async () => {
+    if (!restaurantId || dodoBusy || selectedPlan.pricePaise <= 0) return;
+    setUtrError(null);
+    setDodoBusy(true);
+    try {
+      const session = await getCloudSession();
+      if (!session?.email) {
+        setUtrError(formatUserFacingError('AUTH_REQUIRED', language));
+        return;
+      }
+      const res = await startDodoCheckout({
+        restaurantId,
+        planId: selectedPlan.id,
+        billingCycle,
+        customerEmail: session.email,
+        customerName: currentUser?.name ?? name.trim() ?? 'Dhaba Owner',
+      });
+      if (!res.ok) {
+        setUtrError(formatUserFacingError(res.error, language));
+        return;
+      }
+      window.location.assign(res.checkoutUrl);
+    } finally {
+      setDodoBusy(false);
+    }
+  };
 
   const restaurant = useLiveQuery(
     () => (restaurantId ? db.restaurants.get(restaurantId) : undefined),
@@ -348,6 +378,28 @@ export function OnboardingPage() {
                       ? 'UTR सबमिट करने के बाद स्टेटस "Verification pending" रहेगा।'
                       : 'After submitting UTR, status remains "Verification pending" until verified.'}
                   </p>
+                  <div className="border-t border-border pt-3 space-y-2">
+                    <Button
+                      variant="secondary"
+                      size="md"
+                      fullWidth
+                      disabled={dodoBusy}
+                      onClick={() => void handlePayWithDodo()}
+                    >
+                      <span>
+                        {dodoBusy
+                          ? language === 'hi'
+                            ? 'Dodo खुल रहा है...'
+                            : 'Opening Dodo...'
+                          : language === 'hi'
+                            ? 'Dodo से पेमेंट करें (TEST MODE)'
+                            : 'Pay with Dodo (TEST MODE)'}
+                      </span>
+                    </Button>
+                    <div className="text-[11px] font-semibold text-warning">
+                      TEST MODE — real card charges are disabled until go-live.
+                    </div>
+                  </div>
                 </div>
               )
             )}

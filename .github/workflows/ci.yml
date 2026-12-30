@@ -1,0 +1,131 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+
+jobs:
+  app:
+    name: Typecheck, Unit Tests & Both Builds
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: npm
+
+      - name: Install root dependencies
+        run: npm ci
+
+      - name: Root typecheck
+        run: npm run typecheck
+
+      - name: Unit tests
+        run: npm test
+
+      - name: Root production build
+        run: npm run build
+
+      - name: Install admin dependencies
+        working-directory: admin
+        run: npm ci
+
+      - name: Admin typecheck
+        working-directory: admin
+        run: npm run typecheck
+
+      - name: Admin production build
+        working-directory: admin
+        run: npm run build
+
+  postgres-migrations-and-tests:
+    name: Fresh Postgres Migrations & SQL Tests
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_USER: postgres
+          POSTGRES_PASSWORD: testpassword
+          POSTGRES_DB: postgres
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd pg_isready
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+    env:
+      PGHOST: 127.0.0.1
+      PGPORT: 5432
+      PGUSER: postgres
+      PGPASSWORD: testpassword
+      PGDATABASE: postgres
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install psql client
+        run: sudo apt-get update && sudo apt-get install -y postgresql-client
+
+      - name: Bootstrap minimal Supabase compatibility shims
+        run: |
+          psql -v ON_ERROR_STOP=1 <<'SQL'
+          create schema if not exists auth;
+          create schema if not exists extensions;
+          create extension if not exists pgcrypto with schema extensions;
+
+          do $$
+          begin
+            if not exists (select 1 from pg_roles where rolname = 'anon') then
+              create role anon nologin;
+            end if;
+            if not exists (select 1 from pg_roles where rolname = 'authenticated') then
+              create role authenticated nologin;
+            end if;
+            if not exists (select 1 from pg_roles where rolname = 'service_role') then
+              create role service_role nologin bypassrls;
+            end if;
+            if not exists (select 1 from pg_roles where rolname = 'supabase_auth_admin') then
+              create role supabase_auth_admin nologin;
+            end if;
+          end $$;
+
+          create table if not exists auth.users (
+            id uuid primary key default gen_random_uuid(),
+            email text unique,
+            raw_user_meta_data jsonb default '{}'::jsonb,
+            created_at timestamptz default now()
+          );
+
+          create or replace function auth.uid()
+          returns uuid
+          language sql
+          stable
+          as $$
+            select nullif(
+              coalesce(
+                nullif(trim(coalesce(current_setting('request.jwt.claims', true), '')), '')::jsonb ->> 'sub',
+                ''
+              ),
+              ''
+            )::uuid;
+          $$;
+          SQL
+
+      - name: Apply all migrations in order (0001 -> latest)
+        run: |
+          for file in $(ls supabase/migrations/*.sql | sort); do
+            echo "==> Applying $file"
+            psql -v ON_ERROR_STOP=1 -f "$file"
+          done
+
+      - name: Run SQL verification tests
+        run: |
+          for file in $(ls supabase/tests/*.sql | sort); do
+            echo "==> Testing $file"
+            psql -v ON_ERROR_STOP=1 -f "$file"
+          done

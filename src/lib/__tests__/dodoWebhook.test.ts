@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 import {
   buildDodoSubscriptionUpsert,
   buildWebhookEventInsert,
+  resolveDodoEventAction,
   shouldSkipAsDuplicate,
   verifyDodoPaymentAmount,
   type DodoWebhookEvent,
@@ -104,5 +105,15 @@ describe('dodoWebhookCore', () => {
     expect(sub.status).toBe('active');
     expect(sub.billing_cycle).toBe('monthly');
     expect(sub.provider_subscription_id).toBe('sub_test_1');
+  });
+
+  it('extends validity ONLY on payment.succeeded and maps renewed/on_hold/cancelled/expired properly', () => {
+    expect(resolveDodoEventAction('payment.succeeded')).toBe('extend_and_activate');
+    expect(resolveDodoEventAction('subscription.active')).toBe('sync_active_no_extend');
+    expect(resolveDodoEventAction('subscription.renewed')).toBe('sync_active_no_extend');
+    expect(resolveDodoEventAction('subscription.on_hold')).toBe('mark_past_due');
+    expect(resolveDodoEventAction('subscription.cancelled')).toBe('mark_cancelled');
+    expect(resolveDodoEventAction('subscription.expired')).toBe('mark_cancelled');
+    expect(resolveDodoEventAction('customer.updated')).toBe('ignore');
   });
 });
