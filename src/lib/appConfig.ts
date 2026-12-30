@@ -19,6 +19,7 @@ export const APP_CONFIG = {
   billingUpiId: (import.meta.env.VITE_BILLING_UPI_ID as string | undefined)?.trim() || '',
   billingPayeeName:
     (import.meta.env.VITE_BILLING_PAYEE_NAME as string | undefined)?.trim() || 'Dhaba Dost',
+  enableDodo: (import.meta.env.VITE_ENABLE_DODO as string | undefined)?.trim() === 'true',
 } as const;
 
 export type PayeeResolution =

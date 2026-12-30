@@ -397,28 +397,30 @@ export function OnboardingPage() {
                       ? 'UTR सबमिट करने के बाद स्टेटस "Verification pending" रहेगा।'
                       : 'After submitting UTR, status remains "Verification pending" until verified.'}
                   </p>
-                  <div className="border-t border-border pt-3 space-y-2">
-                    <Button
-                      variant="secondary"
-                      size="md"
-                      fullWidth
-                      disabled={dodoBusy}
-                      onClick={() => void handlePayWithDodo()}
-                    >
-                      <span>
-                        {dodoBusy
-                          ? language === 'hi'
-                            ? 'Dodo खुल रहा है...'
-                            : 'Opening Dodo...'
-                          : language === 'hi'
-                            ? 'Dodo से पेमेंट करें (TEST MODE)'
-                            : 'Pay with Dodo (TEST MODE)'}
-                      </span>
-                    </Button>
-                    <div className="text-[11px] font-semibold text-warning">
-                      TEST MODE — real card charges are disabled until go-live.
+                  {APP_CONFIG.enableDodo && (
+                    <div className="border-t border-border pt-3 space-y-2">
+                      <Button
+                        variant="secondary"
+                        size="md"
+                        fullWidth
+                        disabled={dodoBusy}
+                        onClick={() => void handlePayWithDodo()}
+                      >
+                        <span>
+                          {dodoBusy
+                            ? language === 'hi'
+                              ? 'Dodo खुल रहा है...'
+                              : 'Opening Dodo...'
+                            : language === 'hi'
+                              ? 'Dodo से पेमेंट करें (TEST MODE)'
+                              : 'Pay with Dodo (TEST MODE)'}
+                        </span>
+                      </Button>
+                      <div className="text-[11px] font-semibold text-warning">
+                        TEST MODE — real card charges are disabled until go-live.
+                      </div>
                     </div>
-                  </div>
+                  )}
                 </div>
               )
             )}
