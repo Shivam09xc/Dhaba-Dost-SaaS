@@ -48,6 +48,9 @@ const PaymentStatusPage = lazy(() =>
 const LegalPage = lazy(() =>
   import('@/pages/LegalPage').then((m) => ({ default: m.LegalPage }))
 );
+const ContactPage = lazy(() =>
+  import('@/pages/ContactPage').then((m) => ({ default: m.ContactPage }))
+);
 
 function RouteFallback() {
   return (
@@ -142,6 +145,7 @@ export function App() {
             <Route path="/payment-status" element={<PaymentStatusPage />} />
             <Route path="/privacy" element={<LegalPage type="privacy" />} />
             <Route path="/terms" element={<LegalPage type="terms" />} />
+            <Route path="/contact" element={<ContactPage />} />
             <Route path="/login" element={<LoginPage />} />
             <Route path="*" element={<LoginPage />} />
           </Routes>
@@ -160,6 +164,7 @@ export function App() {
           <Route path="/payment-status" element={<PaymentStatusPage />} />
           <Route path="/privacy" element={<LegalPage type="privacy" />} />
           <Route path="/terms" element={<LegalPage type="terms" />} />
+          <Route path="/contact" element={<ContactPage />} />
           <Route
             path="*"
             element={

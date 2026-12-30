@@ -37,6 +37,7 @@ import { formatRupees } from '@/lib/billing';
 import { localUpiQrProvider } from '@/lib/paymentProvider';
 import { useAppStore } from '@/store/useAppStore';
 import { APP_CONFIG } from '@/lib/appConfig';
+import { buildSupportWhatsAppUrl } from '@/lib/contact';
 import {
   CountUpNumber,
   SpotlightSection,
@@ -1484,9 +1485,12 @@ export function LandingPage() {
               <Link to="/terms" className="font-semibold hover:text-[#1C1917] underline underline-offset-2">
                 {lang === 'hi' ? 'शर्तें' : 'Terms'}
               </Link>
+              <Link to="/contact" className="font-semibold hover:text-[#1C1917] underline underline-offset-2">
+                {lang === 'hi' ? 'संपर्क करें' : 'Contact us'}
+              </Link>
             </div>
             <a
-              href={`https://wa.me/${SUPPORT_PHONE}?text=${encodeURIComponent('Hi, I need help with Dhaba Dost plans.')}`}
+              href={buildSupportWhatsAppUrl(SUPPORT_PHONE)}
               target="_blank"
               rel="noopener noreferrer"
               className="inline-flex min-h-[44px] items-center gap-2 rounded-xl border border-[#15803D]/30 bg-[#F0FDF4] px-4 font-semibold text-[#15803D]"

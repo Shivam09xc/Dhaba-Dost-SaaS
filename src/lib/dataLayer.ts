@@ -2295,3 +2295,44 @@ export async function startDodoCheckout(params: {
     };
   }
 }
+
+// ── Public Contact Messages (insert-only via RLS) ─────────────────────────────
+
+export async function submitContactMessage(params: {
+  name: string;
+  phone: string;
+  message: string;
+  honeypot?: string;
+}): Promise<
+  | { ok: true }
+  | { ok: false; code: 'SPAM' | 'NOT_CONFIGURED' | 'OFFLINE' | 'SERVER_ERROR'; error: string }
+> {
+  if ((params.honeypot ?? '').trim()) {
+    return { ok: false, code: 'SPAM', error: 'Submission rejected.' };
+  }
+  if (typeof navigator !== 'undefined' && !navigator.onLine) {
+    return { ok: false, code: 'OFFLINE', error: 'OFFLINE' };
+  }
+  if (!isSupabaseConfigured || !supabase) {
+    return { ok: false, code: 'NOT_CONFIGURED', error: 'NOT_CONFIGURED' };
+  }
+
+  try {
+    // Do NOT chain .select() — anon & authenticated users only have INSERT privilege under RLS.
+    const { error } = await supabase.from('contact_messages').insert({
+      name: params.name.trim(),
+      phone: params.phone.replace(/\D/g, ''),
+      message: params.message.trim(),
+    });
+    if (error) {
+      return { ok: false, code: 'SERVER_ERROR', error: error.message };
+    }
+    return { ok: true };
+  } catch (err) {
+    return {
+      ok: false,
+      code: 'SERVER_ERROR',
+      error: err instanceof Error ? err.message : 'Network error',
+    };
+  }
+}
