@@ -1345,12 +1345,25 @@ export async function flushSyncQueue(
       const mapped = mapRecordForSupabase(item.table, item.payload);
 
       if (item.operation === 'update') {
-        const { error } = await supabase
-          .from(mapped.table)
-          .update(mapped.row)
-          .eq('id', item.record_id)
-          .eq('restaurant_id', item.restaurant_id);
-        if (error) errorMessage = error.message;
+        if (mapped.table === 'restaurants') {
+          // public.restaurants has primary key `id` (no `restaurant_id` column),
+          // and billing fields (plan_id, trial_ends_at) are server-protected by trigger.
+          const safeRow = { ...mapped.row };
+          delete safeRow.plan_id;
+          delete safeRow.trial_ends_at;
+          const { error } = await supabase
+            .from(mapped.table)
+            .update(safeRow)
+            .eq('id', item.record_id);
+          if (error) errorMessage = error.message;
+        } else {
+          const { error } = await supabase
+            .from(mapped.table)
+            .update(mapped.row)
+            .eq('id', item.record_id)
+            .eq('restaurant_id', item.restaurant_id);
+          if (error) errorMessage = error.message;
+        }
       } else if (isInsertOnlySyncTable(mapped.table)) {
         // Insert-only tables: DO NOTHING on conflict so retries never attempt a forbidden UPDATE under RLS
         const { error } = await supabase

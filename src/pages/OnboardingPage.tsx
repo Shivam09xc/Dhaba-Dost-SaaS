@@ -131,7 +131,7 @@ export function OnboardingPage() {
         referenceNote: `Onboarding ${selectedPlan.id} ${billingCycle}`,
       });
       if (!res.ok) {
-        setUtrError(formatUserFacingError(res.code || res.error, language));
+        setUtrError(formatUserFacingError(res.error || res.code, language));
         return;
       }
       // Never mutate plan_id on the client — admin approval activates the plan on the server.
