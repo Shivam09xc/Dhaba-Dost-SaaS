@@ -24,7 +24,8 @@ import {
   updateRestaurant,
 } from '@/lib/dataLayer';
 import { formatRupees } from '@/lib/billing';
-import { APP_CONFIG } from '@/lib/appConfig';
+import { APP_CONFIG, resolveSubscriptionPayee } from '@/lib/appConfig';
+import { buildSupportWhatsAppUrl } from '@/lib/contact';
 import { localUpiQrProvider } from '@/lib/paymentProvider';
 import { t } from '@/lib/i18n';
 import { useAppStore } from '@/store/useAppStore';
@@ -117,19 +118,21 @@ export function OnboardingPage() {
   const payablePaise =
     billingCycle === 'yearly' ? selectedPlan.pricePaise * 10 : selectedPlan.pricePaise;
 
+  const subscriptionPayee = resolveSubscriptionPayee(APP_CONFIG);
+
   const planPaymentIntent = useMemo(() => {
-    if (selectedPlan.pricePaise <= 0) return null;
+    if (selectedPlan.pricePaise <= 0 || !subscriptionPayee.available) return null;
     try {
       return localUpiQrProvider.createIntent({
-        upiId: APP_CONFIG.billingUpiId,
-        payeeName: APP_CONFIG.billingPayeeName,
+        upiId: subscriptionPayee.upiId,
+        payeeName: subscriptionPayee.payeeName,
         amountPaise: payablePaise,
         note: `DD ${selectedPlan.name} ${billingCycle}`,
       });
     } catch {
       return null;
     }
-  }, [selectedPlan.name, selectedPlan.pricePaise, payablePaise, billingCycle]);
+  }, [selectedPlan.name, selectedPlan.pricePaise, payablePaise, billingCycle, subscriptionPayee]);
 
   const handlePlanContinue = async () => {
     if (!restaurantId) return;
@@ -337,6 +340,22 @@ export function OnboardingPage() {
                     </button>
                   );
                 })}
+              </div>
+            ) : !subscriptionPayee.available ? (
+              <div className="rounded-xl border border-warning/40 bg-warning-soft/50 p-4 space-y-3 text-center">
+                <p className="text-sm font-bold text-ink">
+                  {language === 'hi'
+                    ? 'पेमेंट उपलब्ध नहीं है, WhatsApp पर सहायता से संपर्क करें'
+                    : 'Payment is not available, contact support on WhatsApp'}
+                </p>
+                <a
+                  href={buildSupportWhatsAppUrl()}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="inline-flex min-h-[44px] items-center justify-center gap-2 rounded-xl bg-success px-4 text-sm font-bold text-white"
+                >
+                  <span>{language === 'hi' ? 'WhatsApp सहायता' : 'WhatsApp Support'}</span>
+                </a>
               </div>
             ) : (
               planPaymentIntent && (

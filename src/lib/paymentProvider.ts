@@ -53,7 +53,7 @@ export function validateUpiId(upiId: string): { valid: boolean; error?: string }
     return { valid: false, error: 'UPI ID cannot contain spaces' };
   }
   if (!UPI_ID_REGEX.test(trimmed)) {
-    return { valid: false, error: 'Enter a valid UPI ID (e.g. sharmadhaba@upi)' };
+    return { valid: false, error: 'Enter a valid UPI ID (e.g. yourname@bank)' };
   }
   return { valid: true };
 }

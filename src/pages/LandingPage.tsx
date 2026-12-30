@@ -23,6 +23,7 @@ import {
   Menu,
   MessageCircle,
   Minus,
+  QrCode,
   Plus,
   ShieldCheck,
   Smartphone,
@@ -36,7 +37,7 @@ import { isValidUtr, mapUtrSubmissionError, normalizeUtr } from '@/lib/manualUpi
 import { formatRupees } from '@/lib/billing';
 import { localUpiQrProvider } from '@/lib/paymentProvider';
 import { useAppStore } from '@/store/useAppStore';
-import { APP_CONFIG } from '@/lib/appConfig';
+import { APP_CONFIG, resolveSubscriptionPayee } from '@/lib/appConfig';
 import { buildSupportWhatsAppUrl } from '@/lib/contact';
 import {
   CountUpNumber,
@@ -44,8 +45,6 @@ import {
   TiltCard,
 } from '@/components/LandingEffects';
 
-const DEFAULT_PAYEE_UPI = APP_CONFIG.billingUpiId;
-const DEFAULT_PAYEE_NAME = APP_CONFIG.billingPayeeName;
 const SUPPORT_PHONE = APP_CONFIG.supportPhone;
 
 const EASE_PUNCH = [0.19, 1, 0.22, 1] as const;
@@ -141,8 +140,6 @@ export function LandingPage() {
     });
   };
 
-  const demoQrUri = `upi://pay?pa=${DEFAULT_PAYEE_UPI}&pn=Dhaba%20Dost&am=${(demoTotalPaise / 100).toFixed(2)}&cu=INR&tn=Demo%20Order`;
-
   const selectedPlan = useMemo(
     () => PLANS.find((p) => p.id === selectedPlanId) ?? null,
     [selectedPlanId]
@@ -151,12 +148,14 @@ export function LandingPage() {
   const getPlanPricePaise = (monthlyPaise: number) =>
     billingCycle === 'yearly' ? monthlyPaise * 10 : monthlyPaise;
 
+  const subscriptionPayee = resolveSubscriptionPayee(APP_CONFIG);
+
   const paymentIntent = useMemo(() => {
-    if (!selectedPlan || selectedPlan.pricePaise <= 0) return null;
+    if (!selectedPlan || selectedPlan.pricePaise <= 0 || !subscriptionPayee.available) return null;
     try {
       return localUpiQrProvider.createIntent({
-        upiId: DEFAULT_PAYEE_UPI,
-        payeeName: DEFAULT_PAYEE_NAME,
+        upiId: subscriptionPayee.upiId,
+        payeeName: subscriptionPayee.payeeName,
         amountPaise: getPlanPricePaise(selectedPlan.pricePaise),
         note: `DD ${selectedPlan.name} ${billingCycle}`,
       });
@@ -164,7 +163,7 @@ export function LandingPage() {
       return null;
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [selectedPlan, billingCycle]);
+  }, [selectedPlan, billingCycle, subscriptionPayee.available]);
 
   const scrollGallery = (dir: 'left' | 'right') => {
     if (!galleryRef.current) return;
@@ -429,11 +428,13 @@ export function LandingPage() {
       caption: lang === 'hi' ? 'कैश + UPI स्प्लिट और "Paisa mila" लॉग' : 'Split Cash + UPI with manual confirmation',
       render: (
         <div className="rounded-xl border border-[#E7E5E4] bg-[#FAFAF9] p-3.5 text-center space-y-2">
-          <div className="inline-flex rounded-xl border border-[#E7E5E4] bg-white p-2.5">
-            <QRCodeSVG value="upi://pay?pa=sharmadhaba@upi&pn=Dhaba%20Dost&am=200.00&cu=INR" size={108} level="M" />
+          <div className="inline-flex h-[108px] w-[108px] flex-col items-center justify-center rounded-xl border-2 border-dashed border-[#D6D3D1] bg-white p-2 text-[10px] font-bold uppercase tracking-wide text-[#78716C]">
+            <QrCode className="h-10 w-10 text-[#A8A29E] mb-1" />
+            <span>Sample QR</span>
+            <span>Not Payable</span>
           </div>
           <div className="text-xl font-bold text-[#C2410C] tabular-nums">₹200.00</div>
-          <div className="text-xs font-semibold text-[#57534E]">sharmadhaba@upi</div>
+          <div className="text-xs font-semibold text-[#57534E]">demo-sample · non-scannable</div>
           <div className="rounded-lg bg-[#15803D] py-2 text-xs font-bold text-white">
             Paisa mila · Confirm ✓
           </div>
@@ -951,19 +952,17 @@ export function LandingPage() {
                 </div>
 
                 <div className="flex items-center gap-4 rounded-xl border border-[#E7E5E4] bg-[#FAFAF9] p-3">
-                  <div className="rounded-lg border border-[#E7E5E4] bg-white p-2 shrink-0">
-                    <QRCodeSVG
-                      value={demoTotalPaise > 0 ? demoQrUri : 'upi://pay?pa=sharmadhaba@upi&cu=INR'}
-                      size={88}
-                      level="M"
-                    />
+                  <div className="flex h-[88px] w-[88px] shrink-0 flex-col items-center justify-center rounded-lg border-2 border-dashed border-[#D6D3D1] bg-white p-1.5 text-center text-[9px] font-bold uppercase text-[#78716C]">
+                    <QrCode className="h-8 w-8 text-[#A8A29E] mb-0.5" />
+                    <span>Sample</span>
+                    <span>Not Payable</span>
                   </div>
                   <div className="space-y-1 text-left">
-                    <div className="text-xs font-bold uppercase text-[#57534E]">Live UPI QR</div>
-                    <div className="text-sm font-bold text-[#1C1917]">sharmadhaba@upi</div>
+                    <div className="text-xs font-bold uppercase text-[#57534E]">Sample UPI QR (Demo)</div>
+                    <div className="text-sm font-bold text-[#1C1917]">Not scannable</div>
                     <div className="text-xs text-[#57534E]">
                       {demoTotalPaise > 0
-                        ? `Exact amount: ${formatRupees(demoTotalPaise, true)}`
+                        ? `Demo amount: ${formatRupees(demoTotalPaise, true)}`
                         : 'Tap + to add an item'}
                     </div>
                   </div>

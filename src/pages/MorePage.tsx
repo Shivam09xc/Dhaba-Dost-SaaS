@@ -53,6 +53,8 @@ import {
   validateUpiId,
 } from '@/lib/paymentProvider';
 import { formatRupees, parseRupeesToPaise } from '@/lib/billing';
+import { APP_CONFIG, resolveSubscriptionPayee } from '@/lib/appConfig';
+import { buildSupportWhatsAppUrl } from '@/lib/contact';
 import { getTodayKey } from '@/lib/billNumber';
 import { t } from '@/lib/i18n';
 import { useAppStore } from '@/store/useAppStore';
@@ -997,7 +999,7 @@ function SettingsSection({
                     setUpiId(e.target.value);
                     setUpiError(null);
                   }}
-                  placeholder="sharmadhaba@upi"
+                  placeholder="yourname@bank"
                   className="min-h-[48px] w-full rounded-xl border border-[#E7E5E4] bg-white px-3 text-base disabled:bg-[#F5F5F4] disabled:text-[#57534E] focus:border-[#C2410C] focus:outline-none"
                 />
               </div>
@@ -1357,22 +1359,21 @@ function SubscriptionSection({
     return Math.max(0, Math.ceil(diff / (1000 * 60 * 60 * 24)));
   }, [restaurant?.trial_ends_at]);
 
-  const payeeUpiId = restaurant?.upi_id?.trim() || 'sharmadhaba@upi';
-  const payeeName = (restaurant?.upi_payee_name || restaurant?.name || 'Dhaba Dost').trim();
+  const subscriptionPayee = resolveSubscriptionPayee(APP_CONFIG);
 
   const paymentIntent = useMemo(() => {
-    if (!selectedPlan || selectedPlan.pricePaise <= 0) return null;
+    if (!selectedPlan || selectedPlan.pricePaise <= 0 || !subscriptionPayee.available) return null;
     try {
       return localUpiQrProvider.createIntent({
-        upiId: payeeUpiId,
-        payeeName,
+        upiId: subscriptionPayee.upiId,
+        payeeName: subscriptionPayee.payeeName,
         amountPaise: selectedPlan.pricePaise,
         note: `Dhaba Dost ${selectedPlan.name}`,
       });
     } catch {
       return null;
     }
-  }, [selectedPlan, payeeUpiId, payeeName]);
+  }, [selectedPlan, subscriptionPayee]);
 
   const handleSubmitUtr = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -1463,6 +1464,42 @@ function SubscriptionSection({
           </span>
         </div>
       </div>
+
+      {/* Payment Unavailable Banner when VITE_BILLING_UPI_ID is missing */}
+      {selectedPlan && !subscriptionPayee.available && (
+        <div className="rounded-xl border border-[#FDE68A] bg-[#FFFBEB] p-4 space-y-3">
+          <div className="flex items-start justify-between gap-2">
+            <div>
+              <h3 className="text-base font-bold text-[#1C1917]">
+                {lang === 'hi'
+                  ? 'पेमेंट उपलब्ध नहीं है, WhatsApp पर सहायता से संपर्क करें'
+                  : 'Payment is not available, contact support on WhatsApp'}
+              </h3>
+              <p className="mt-1 text-xs text-[#57534E]">
+                {lang === 'hi'
+                  ? `${selectedPlan.name} प्लान चालू करने के लिए नीचे WhatsApp पर संदेश भेजें।`
+                  : `Message us on WhatsApp below to activate the ${selectedPlan.name} plan.`}
+              </p>
+            </div>
+            <button
+              type="button"
+              onClick={() => setSelectedPlan(null)}
+              className="inline-flex min-h-[40px] items-center gap-1 rounded-xl border border-[#E7E5E4] bg-white px-3 text-xs font-semibold text-[#1C1917]"
+            >
+              <X className="h-4 w-4" />
+              <span>{t('close', lang)}</span>
+            </button>
+          </div>
+          <a
+            href={buildSupportWhatsAppUrl()}
+            target="_blank"
+            rel="noopener noreferrer"
+            className="inline-flex min-h-[44px] items-center gap-2 rounded-xl bg-[#15803D] px-4 text-sm font-bold text-white hover:bg-[#166534]"
+          >
+            <span>{lang === 'hi' ? 'WhatsApp सहायता' : 'WhatsApp Support'}</span>
+          </a>
+        </div>
+      )}
 
       {/* UPI QR Payment Modal / Panel */}
       {selectedPlan && paymentIntent && (

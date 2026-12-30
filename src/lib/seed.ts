@@ -268,8 +268,8 @@ async function runSeedOnce(): Promise<string> {
     gstin: '',
     gst_mode: 'exclusive',
     gst_rate_bps: 500, // 5% CGST 2.5% + SGST 2.5%
-    upi_id: 'sharmadhaba@upi',
-    upi_payee_name: 'Sharma Highway Dhaba',
+    upi_id: '',
+    upi_payee_name: '',
     device_series: 'A',
     cashier_max_discount_pct: 10,
     plan_id: 'pro',
