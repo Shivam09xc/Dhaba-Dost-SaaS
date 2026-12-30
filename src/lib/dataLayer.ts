@@ -39,6 +39,7 @@ import { validatePayeeName, validateUpiId } from './paymentProvider';
 import {
   computeSyncBackoffMs,
   getSyncOrderRank,
+  isInsertOnlySyncTable,
   mapRecordForSupabase,
 } from './syncMapper';
 import {
@@ -1350,6 +1351,12 @@ export async function flushSyncQueue(
           .eq('id', item.record_id)
           .eq('restaurant_id', item.restaurant_id);
         if (error) errorMessage = error.message;
+      } else if (isInsertOnlySyncTable(mapped.table)) {
+        // Insert-only tables: DO NOTHING on conflict so retries never attempt a forbidden UPDATE under RLS
+        const { error } = await supabase
+          .from(mapped.table)
+          .upsert(mapped.row, { onConflict: 'id', ignoreDuplicates: true });
+        if (error) errorMessage = error.message;
       } else {
         // Idempotent upsert on client-generated UUID so retries never duplicate rows
         const { error } = await supabase
@@ -1994,6 +2001,14 @@ const ERROR_TEXT: Record<string, { hi: string; en: string }> = {
     hi: 'क्लाउड सर्वर अभी कॉन्फ़िगर नहीं है।',
     en: 'Cloud server is not configured yet.',
   },
+  RESTORE_FAILED: {
+    hi: 'क्लाउड से आपका डेटा डाउनलोड नहीं हो सका। कृपया इंटरनेट जांचकर "दोबारा कोशिश करें" दबाएं।',
+    en: 'Could not restore your restaurant data from the cloud. Check your connection and tap Retry.',
+  },
+  INVALID_PIN: {
+    hi: 'कृपया ठीक 4 अंकों का संख्यात्मक PIN दर्ज करें।',
+    en: 'Please enter a valid 4-digit numeric PIN.',
+  },
 };
 
 export function formatUserFacingError(
@@ -2064,12 +2079,19 @@ export async function bootstrapOwnerRestaurant(params: {
     if (existingUser?.restaurant_id) {
       const restId = String(existingUser.restaurant_id);
       const restoreRes = await restoreFromCloud(restId);
+      if (!restoreRes.ok) {
+        return {
+          ok: false,
+          code: 'RESTORE_FAILED',
+          error: restoreRes.error,
+        };
+      }
       return {
         ok: true,
         mode: 'existing',
         restaurantId: restId,
         ownerId: String(existingUser.id),
-        restoredCount: restoreRes.ok ? restoreRes.restoredCount : 0,
+        restoredCount: restoreRes.restoredCount,
       };
     }
 
@@ -2152,4 +2174,47 @@ export async function bootstrapOwnerRestaurant(params: {
       error: err instanceof Error ? err.message : 'Network error',
     };
   }
+}
+
+/**
+ * Sets or resets an owner's shared-device 4-digit PIN using per-user salted PBKDF2.
+ * Never stores plaintext PINs; clears lockout state and queues a `users` sync update.
+ */
+export async function setOwnerPin(params: {
+  restaurantId: string;
+  userId: string;
+  newPin: string;
+}): Promise<{ ok: true } | { ok: false; code: string; error: string }> {
+  const cleanPin = params.newPin.trim();
+  if (!/^\d{4}$/.test(cleanPin)) {
+    return { ok: false, code: 'INVALID_PIN', error: 'INVALID_PIN' };
+  }
+
+  const existing = await db.users.get(params.userId);
+  if (!existing || existing.restaurant_id !== params.restaurantId) {
+    return {
+      ok: false,
+      code: 'NOT_FOUND',
+      error: 'Owner profile not found on this device.',
+    };
+  }
+
+  const pinHash = await hashPin(cleanPin);
+  const updated: StaffUser = {
+    ...existing,
+    pin_hash: pinHash,
+    failed_attempts: 0,
+    locked_until: null,
+  };
+
+  await db.users.put(updated);
+  await enqueueSync(
+    params.restaurantId,
+    'users',
+    'update',
+    existing.id,
+    updated as unknown as Record<string, unknown>
+  );
+
+  return { ok: true };
 }

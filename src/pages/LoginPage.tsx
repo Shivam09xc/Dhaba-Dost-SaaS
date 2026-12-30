@@ -83,6 +83,9 @@ export function LoginPage() {
   const [profPhone, setProfPhone] = useState(initialDraft.phone ?? '');
   const [profDhaba, setProfDhaba] = useState(initialDraft.dhaba ?? '');
   const [profCity, setProfCity] = useState(initialDraft.city ?? '');
+  const [profPin, setProfPin] = useState('');
+  const [profPinConfirm, setProfPinConfirm] = useState('');
+  const [restoreFailed, setRestoreFailed] = useState(false);
   const [privacyAccepted, setPrivacyAccepted] = useState(Boolean(initialDraft.consent));
 
   useEffect(() => {
@@ -263,6 +266,7 @@ export function LoginPage() {
   const handleCompleteProfile = async (e: React.FormEvent) => {
     e.preventDefault();
     setAuthMsg(null);
+    setRestoreFailed(false);
     if (!verifiedUser) return;
     if (!privacyAccepted) {
       setAuthMsg({
@@ -271,6 +275,23 @@ export function LoginPage() {
           language === 'hi'
             ? 'आगे बढ़ने के लिए गोपनीयता नीति से सहमत हों।'
             : 'Please accept the Privacy Policy to continue.',
+      });
+      return;
+    }
+    if (!/^\d{4}$/.test(profPin)) {
+      setAuthMsg({
+        type: 'error',
+        text: formatUserFacingError('INVALID_PIN', language),
+      });
+      return;
+    }
+    if (profPin !== profPinConfirm) {
+      setAuthMsg({
+        type: 'error',
+        text:
+          language === 'hi'
+            ? 'दोनों PIN मेल नहीं खाते।'
+            : 'PIN and Confirm PIN do not match.',
       });
       return;
     }
@@ -300,9 +321,13 @@ export function LoginPage() {
       ownerName: profName.trim() || verifiedUser.email,
       phone: profPhone.trim(),
       address: profCity.trim(),
+      pin: profPin,
     });
     setAuthBusy(false);
     if (!boot.ok) {
+      if (boot.code === 'RESTORE_FAILED') {
+        setRestoreFailed(true);
+      }
       setAuthMsg({
         type: 'error',
         text: formatUserFacingError(boot.code || boot.error, language),
@@ -513,6 +538,28 @@ export function LoginPage() {
                   placeholder={language === 'hi' ? 'शहर' : 'City'}
                   className="w-full min-h-[48px] px-3 rounded-xl border border-border-strong text-base"
                 />
+                <div className="grid grid-cols-2 gap-2">
+                  <input
+                    type="password"
+                    inputMode="numeric"
+                    maxLength={4}
+                    required
+                    value={profPin}
+                    onChange={(e) => setProfPin(e.target.value.replace(/\D/g, '').slice(0, 4))}
+                    placeholder={language === 'hi' ? '4-अंक Owner PIN' : '4-digit Owner PIN'}
+                    className="w-full min-h-[48px] px-3 rounded-xl border border-border-strong text-base tabular-nums"
+                  />
+                  <input
+                    type="password"
+                    inputMode="numeric"
+                    maxLength={4}
+                    required
+                    value={profPinConfirm}
+                    onChange={(e) => setProfPinConfirm(e.target.value.replace(/\D/g, '').slice(0, 4))}
+                    placeholder={language === 'hi' ? 'PIN दोबारा लिखें' : 'Confirm PIN'}
+                    className="w-full min-h-[48px] px-3 rounded-xl border border-border-strong text-base tabular-nums"
+                  />
+                </div>
 
                 <label className="flex items-start gap-2.5 text-sm text-ink cursor-pointer pt-1">
                   <input
@@ -530,8 +577,19 @@ export function LoginPage() {
                 </label>
 
                 {authMsg && (
-                  <div className="p-3 rounded-xl bg-danger-soft border border-danger/30 text-danger text-sm font-semibold">
-                    {authMsg.text}
+                  <div className="p-3 rounded-xl bg-danger-soft border border-danger/30 text-danger text-sm font-semibold space-y-2">
+                    <div>{authMsg.text}</div>
+                    {restoreFailed && (
+                      <Button
+                        variant="secondary"
+                        size="md"
+                        fullWidth
+                        disabled={authBusy}
+                        type="submit"
+                      >
+                        {language === 'hi' ? 'दोबारा रीस्टोर करें' : 'Retry Restore'}
+                      </Button>
+                    )}
                   </div>
                 )}
 

@@ -237,6 +237,23 @@ export function getSyncOrderRank(localTable: string): number {
   return idx === -1 ? SYNC_TABLE_ORDER.length : idx;
 }
 
+/**
+ * Insert-only tables whose RLS policies prohibit non-admin UPDATEs on retry.
+ * Flushed with `ignoreDuplicates: true` (ON CONFLICT (id) DO NOTHING) so retries
+ * never trigger a forbidden UPDATE. Explicit `operation: 'update'` (e.g. bill
+ * cancellation) still executes an explicit `.update(...)`.
+ */
+export const INSERT_ONLY_SYNC_TABLES: ReadonlySet<string> = new Set([
+  'bills',
+  'payments',
+  'audit_logs',
+  'khata_entries',
+]);
+
+export function isInsertOnlySyncTable(localTable: string): boolean {
+  return INSERT_ONLY_SYNC_TABLES.has(resolveSupabaseTable(localTable));
+}
+
 export function resolveSupabaseTable(localTable: string): string {
   return TABLE_NAME_MAP[localTable] ?? localTable;
 }

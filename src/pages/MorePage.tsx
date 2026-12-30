@@ -29,8 +29,10 @@ import {
   listSaasPayments,
   moveStock,
   PLANS,
+  formatUserFacingError,
   recordKhataEntry,
   restoreFromCloud,
+  setOwnerPin,
   signInCloudOwner,
   signOutCloudOwner,
   submitManualUpiPayment,
@@ -755,6 +757,29 @@ function SettingsSection({
   const [cloudSessionEmail, setCloudSessionEmail] = useState<string | null>(null);
   const [cloudStatusMsg, setCloudStatusMsg] = useState<string | null>(null);
   const [restoringCloud, setRestoringCloud] = useState(false);
+  const [resetPinInput, setResetPinInput] = useState('');
+  const [resetPinMsg, setResetPinMsg] = useState<string | null>(null);
+  const currentUser = useAppStore((s) => s.currentUser);
+
+  const handleResetOwnerPin = async () => {
+    if (!restaurantId || !currentUser) return;
+    setResetPinMsg(null);
+    const res = await setOwnerPin({
+      restaurantId,
+      userId: currentUser.id,
+      newPin: resetPinInput,
+    });
+    if (!res.ok) {
+      setResetPinMsg(formatUserFacingError(res.code || res.error, lang));
+      return;
+    }
+    setResetPinInput('');
+    setResetPinMsg(
+      lang === 'hi'
+        ? 'आपका Owner PIN अपडेट हो गया है।'
+        : 'Your Owner PIN has been updated.'
+    );
+  };
 
   const handleRestoreFromCloud = async () => {
     if (!restaurantId || restoringCloud) return;
@@ -1101,31 +1126,66 @@ function SettingsSection({
         </div>
 
         {cloudSessionEmail ? (
-          <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-[#E7E5E4] bg-[#FAFAF9] px-3 py-2.5">
-            <span className="text-sm font-semibold text-[#1C1917]">{cloudSessionEmail}</span>
-            <div className="flex flex-wrap items-center gap-2">
-              <button
-                type="button"
-                disabled={restoringCloud}
-                onClick={() => void handleRestoreFromCloud()}
-                className="min-h-[44px] rounded-xl border border-[#C2410C]/30 bg-[#FFF7ED] px-4 text-sm font-bold text-[#C2410C] disabled:opacity-60"
-              >
-                {restoringCloud
-                  ? lang === 'hi'
-                    ? 'रीस्टोर हो रहा...'
-                    : 'Restoring...'
-                  : lang === 'hi'
-                    ? 'क्लाउड से रीस्टोर'
-                    : 'Restore from Cloud'}
-              </button>
-              <button
-                type="button"
-                onClick={() => void handleCloudSignOut()}
-                className="min-h-[44px] rounded-xl border border-[#E7E5E4] bg-white px-4 text-sm font-bold text-[#B91C1C]"
-              >
-                {t('logout', lang)}
-              </button>
+          <div className="space-y-2.5">
+            <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-[#E7E5E4] bg-[#FAFAF9] px-3 py-2.5">
+              <span className="text-sm font-semibold text-[#1C1917]">{cloudSessionEmail}</span>
+              <div className="flex flex-wrap items-center gap-2">
+                <button
+                  type="button"
+                  disabled={restoringCloud}
+                  onClick={() => void handleRestoreFromCloud()}
+                  className="min-h-[44px] rounded-xl border border-[#C2410C]/30 bg-[#FFF7ED] px-4 text-sm font-bold text-[#C2410C] disabled:opacity-60"
+                >
+                  {restoringCloud
+                    ? lang === 'hi'
+                      ? 'रीस्टोर हो रहा...'
+                      : 'Restoring...'
+                    : lang === 'hi'
+                      ? 'क्लाउड से रीस्टोर'
+                      : 'Restore from Cloud'}
+                </button>
+                <button
+                  type="button"
+                  onClick={() => void handleCloudSignOut()}
+                  className="min-h-[44px] rounded-xl border border-[#E7E5E4] bg-white px-4 text-sm font-bold text-[#B91C1C]"
+                >
+                  {t('logout', lang)}
+                </button>
+              </div>
             </div>
+
+            {currentUser?.role === 'owner' && (
+              <div className="rounded-xl border border-[#E7E5E4] bg-white p-3 space-y-2">
+                <div className="text-xs font-bold text-[#1C1917]">
+                  {lang === 'hi' ? 'Owner PIN रीसेट करें (4 अंक)' : 'Reset Owner PIN (4 digits)'}
+                </div>
+                <div className="flex flex-wrap gap-2">
+                  <input
+                    type="password"
+                    inputMode="numeric"
+                    maxLength={4}
+                    value={resetPinInput}
+                    onChange={(e) => {
+                      setResetPinInput(e.target.value.replace(/\D/g, '').slice(0, 4));
+                      setResetPinMsg(null);
+                    }}
+                    placeholder="••••"
+                    className="min-h-[44px] w-32 rounded-xl border border-[#E7E5E4] px-3 text-center text-base font-bold tracking-widest tabular-nums"
+                  />
+                  <button
+                    type="button"
+                    disabled={resetPinInput.length !== 4}
+                    onClick={() => void handleResetOwnerPin()}
+                    className="min-h-[44px] rounded-xl bg-[#1C1917] px-4 text-sm font-bold text-white disabled:opacity-50"
+                  >
+                    {lang === 'hi' ? 'PIN बदलें' : 'Update PIN'}
+                  </button>
+                </div>
+                {resetPinMsg && (
+                  <p className="text-xs font-semibold text-[#15803D]">{resetPinMsg}</p>
+                )}
+              </div>
+            )}
           </div>
         ) : (
           <form onSubmit={(e) => void handleCloudSignIn(e)} className="grid grid-cols-1 gap-2 sm:grid-cols-3">

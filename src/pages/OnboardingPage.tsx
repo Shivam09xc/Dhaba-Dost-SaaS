@@ -17,6 +17,7 @@ import {
   formatUserFacingError,
   importDhabaTemplate,
   PLANS,
+  setOwnerPin,
   submitManualUpiPayment,
   updateRestaurant,
 } from '@/lib/dataLayer';
@@ -31,6 +32,7 @@ import { Badge, Button, Card } from '@/components/ui/Primitives';
 export function OnboardingPage() {
   const navigate = useNavigate();
   const restaurantId = useAppStore((s) => s.restaurantId);
+  const currentUser = useAppStore((s) => s.currentUser);
   const language = useAppStore((s) => s.language);
 
   const [step, setStep] = useState(1);
@@ -50,6 +52,8 @@ export function OnboardingPage() {
   const [importing, setImporting] = useState(false);
   const [importedCount, setImportedCount] = useState<number | null>(null);
   const [saving, setSaving] = useState(false);
+  const [ownerPinInput, setOwnerPinInput] = useState('');
+  const [ownerPinMsg, setOwnerPinMsg] = useState<string | null>(null);
 
   const restaurant = useLiveQuery(
     () => (restaurantId ? db.restaurants.get(restaurantId) : undefined),
@@ -595,6 +599,54 @@ export function OnboardingPage() {
                 ? 'अब आप तुरंत ऑर्डर लेना, KOT भेजना और बिल बनाना शुरू कर सकते हैं।'
                 : 'You can now take orders, send KOTs to the kitchen, and generate bills.'}
             </p>
+            {restaurantId && currentUser && (
+              <div className="mx-auto max-w-xs rounded-xl border border-border bg-bg p-4 text-left space-y-2">
+                <label className="block text-xs font-bold text-ink">
+                  {language === 'hi'
+                    ? 'अपना 4-अंक Owner PIN सेट / बदलें'
+                    : 'Set or Update Your 4-digit Owner PIN'}
+                </label>
+                <div className="flex gap-2">
+                  <input
+                    type="password"
+                    inputMode="numeric"
+                    maxLength={4}
+                    value={ownerPinInput}
+                    onChange={(e) => {
+                      setOwnerPinInput(e.target.value.replace(/\D/g, '').slice(0, 4));
+                      setOwnerPinMsg(null);
+                    }}
+                    placeholder="••••"
+                    className="min-h-[44px] w-full rounded-xl border border-border-strong bg-white px-3 text-center text-lg font-bold tracking-widest tabular-nums"
+                  />
+                  <Button
+                    variant="secondary"
+                    size="md"
+                    disabled={ownerPinInput.length !== 4}
+                    onClick={async () => {
+                      const res = await setOwnerPin({
+                        restaurantId,
+                        userId: currentUser.id,
+                        newPin: ownerPinInput,
+                      });
+                      if (!res.ok) {
+                        setOwnerPinMsg(formatUserFacingError(res.code || res.error, language));
+                        return;
+                      }
+                      setOwnerPinInput('');
+                      setOwnerPinMsg(
+                        language === 'hi' ? 'Owner PIN सेव हो गया।' : 'Owner PIN saved.'
+                      );
+                    }}
+                  >
+                    {t('save', language)}
+                  </Button>
+                </div>
+                {ownerPinMsg && (
+                  <p className="text-xs font-semibold text-success">{ownerPinMsg}</p>
+                )}
+              </div>
+            )}
             <div className="pt-2 flex flex-wrap justify-center gap-3">
               <Button variant="secondary" onClick={() => setStep(4)}>
                 <ArrowLeft className="w-4 h-4" />
