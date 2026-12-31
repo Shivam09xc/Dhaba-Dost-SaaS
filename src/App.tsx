@@ -1,6 +1,7 @@
 import { lazy, Suspense, useEffect, useState } from 'react';
 import { BrowserRouter, Navigate, Route, Routes } from 'react-router-dom';
 import { RefreshCw } from 'lucide-react';
+import { SpeedInsights } from '@vercel/speed-insights/react';
 import { ensureSeeded } from '@/lib/seed';
 import { useAppStore } from '@/store/useAppStore';
 import { AppShell } from '@/components/AppShell';
@@ -150,6 +151,7 @@ export function App() {
             <Route path="*" element={<LoginPage />} />
           </Routes>
         </Suspense>
+        <SpeedInsights />
       </BrowserRouter>
     );
   }
@@ -192,6 +194,7 @@ export function App() {
           />
         </Routes>
       </Suspense>
+      <SpeedInsights />
     </BrowserRouter>
   );
 }
