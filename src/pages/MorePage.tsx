@@ -7,6 +7,7 @@ import {
   ArrowUpRight,
   BookOpen,
   Check,
+  CreditCard,
   Crown,
   Minus,
   Package,
@@ -35,6 +36,7 @@ import {
   setOwnerPin,
   signInCloudOwner,
   signOutCloudOwner,
+  startDodoCheckout,
   submitManualUpiPayment,
   updateRestaurant,
   updateRestaurantUpiSettings,
@@ -105,11 +107,11 @@ export function MorePage() {
   ];
 
   return (
-    <div className="space-y-4">
+    <div className="space-y-4 pb-8">
       <h1 className="text-xl font-bold text-[#1C1917]">{t('navMore', lang)}</h1>
 
       {/* Tab Selector */}
-      <div className="flex gap-2 overflow-x-auto no-scrollbar pb-1">
+      <div className="flex flex-wrap gap-2 pb-1">
         {tabs.map(({ id, label, Icon }) => {
           const active = activeTab === id;
           return (
@@ -117,13 +119,13 @@ export function MorePage() {
               key={id}
               type="button"
               onClick={() => selectTab(id)}
-              className={`inline-flex min-h-[48px] shrink-0 items-center gap-2 rounded-xl border px-4 text-sm font-semibold transition-colors ${
+              className={`inline-flex min-h-[48px] shrink-0 items-center gap-2 rounded-xl border px-3.5 text-sm font-semibold transition-colors cursor-pointer ${
                 active
                   ? 'border-[#C2410C] bg-[#C2410C] text-white'
                   : 'border-[#E7E5E4] bg-white text-[#1C1917] hover:bg-[#FAFAF9]'
               }`}
             >
-              <Icon className="h-4 w-4" />
+              <Icon className="h-4 w-4 shrink-0" />
               <span>{label}</span>
             </button>
           );
@@ -1321,6 +1323,9 @@ function SubscriptionSection({
   const restaurant = useLiveQuery(() => db.restaurants.get(restaurantId), [restaurantId]);
   const currentPlanId: PlanId = restaurant?.plan_id ?? 'pro';
   const [selectedPlan, setSelectedPlan] = useState<(typeof PLANS)[number] | null>(null);
+  const [billingCycle, setBillingCycle] = useState<'monthly' | 'yearly'>('monthly');
+  const [dodoBusyPlanId, setDodoBusyPlanId] = useState<PlanId | null>(null);
+  const [dodoError, setDodoError] = useState<string | null>(null);
   const [utrInput, setUtrInput] = useState('');
   const [submitError, setSubmitError] = useState<string | null>(null);
   const [submitting, setSubmitting] = useState(false);
@@ -1361,19 +1366,72 @@ function SubscriptionSection({
 
   const subscriptionPayee = resolveSubscriptionPayee(APP_CONFIG);
 
+  const getPlanAmountPaise = (monthlyPaise: number) =>
+    billingCycle === 'yearly' ? monthlyPaise * 10 : monthlyPaise;
+
   const paymentIntent = useMemo(() => {
     if (!selectedPlan || selectedPlan.pricePaise <= 0 || !subscriptionPayee.available) return null;
     try {
       return localUpiQrProvider.createIntent({
         upiId: subscriptionPayee.upiId,
         payeeName: subscriptionPayee.payeeName,
-        amountPaise: selectedPlan.pricePaise,
-        note: `Dhaba Dost ${selectedPlan.name}`,
+        amountPaise: getPlanAmountPaise(selectedPlan.pricePaise),
+        note: `Dhaba Dost ${selectedPlan.name} ${billingCycle}`,
       });
     } catch {
       return null;
     }
-  }, [selectedPlan, subscriptionPayee]);
+  }, [selectedPlan, subscriptionPayee, billingCycle]);
+
+  const handleDodoCheckout = async (plan: (typeof PLANS)[number]) => {
+    if (dodoBusyPlanId || plan.pricePaise <= 0) return;
+    setDodoError(null);
+    setDodoBusyPlanId(plan.id);
+    try {
+      const session = await getCloudSession();
+      const customerEmail = session.email?.trim() ?? '';
+      if (!session.signedIn || !customerEmail) {
+        setDodoError(
+          lang === 'hi'
+            ? 'ऑनलाइन पेमेंट के लिए पहले मालिक अकाउंट से लॉगिन करें।'
+            : 'Please sign in with your owner cloud account first to pay online.'
+        );
+        return;
+      }
+
+      const res = await startDodoCheckout({
+        restaurantId,
+        planId: plan.id,
+        billingCycle,
+        customerEmail,
+        customerName: restaurant?.name ?? 'Dhaba Owner',
+        returnUrl: `${window.location.origin}/more?tab=subscription&checkout=done`,
+      });
+
+      if (!res.ok) {
+        if (res.error === 'OFFLINE') {
+          setDodoError(
+            lang === 'hi'
+              ? 'ऑनलाइन पेमेंट के लिए इंटरनेट चालू करें।'
+              : 'Connect to the internet to start online checkout.'
+          );
+        } else if (res.error === 'NOT_CONFIGURED') {
+          setDodoError(
+            lang === 'hi'
+              ? 'क्लाउड पेमेंट अभी कॉन्फ़िगर नहीं है।'
+              : 'Cloud checkout is not configured yet.'
+          );
+        } else {
+          setDodoError(res.error);
+        }
+        return;
+      }
+
+      window.location.assign(res.checkoutUrl);
+    } finally {
+      setDodoBusyPlanId(null);
+    }
+  };
 
   const handleSubmitUtr = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -1393,7 +1451,7 @@ function SubscriptionSection({
       // Plan is NEVER activated here.
       const res = await submitManualUpiPayment({
         planId: selectedPlan.id,
-        billingCycle: 'monthly',
+        billingCycle,
         utr: cleanUtr,
         referenceNote: paymentIntent.transactionRef,
       });
@@ -1635,10 +1693,66 @@ function SubscriptionSection({
         )}
       </div>
 
+      {/* Billing Cycle Toggle */}
+      <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-[#E7E5E4] bg-white p-3">
+        <span className="text-sm font-bold text-[#1C1917]">
+          {lang === 'hi' ? 'बिलिंग चक्र चुनें' : 'Billing Cycle'}
+        </span>
+        <div className="inline-flex rounded-xl border border-[#E7E5E4] bg-[#FAFAF9] p-1">
+          <button
+            type="button"
+            onClick={() => {
+              setBillingCycle('monthly');
+              setDodoError(null);
+            }}
+            className={`min-h-[44px] rounded-lg px-4 text-sm font-bold transition-colors cursor-pointer ${
+              billingCycle === 'monthly'
+                ? 'bg-[#C2410C] text-white'
+                : 'text-[#57534E] hover:text-[#1C1917]'
+            }`}
+          >
+            {lang === 'hi' ? 'मासिक' : 'Monthly'}
+          </button>
+          <button
+            type="button"
+            onClick={() => {
+              setBillingCycle('yearly');
+              setDodoError(null);
+            }}
+            className={`min-h-[44px] rounded-lg px-4 text-sm font-bold transition-colors cursor-pointer ${
+              billingCycle === 'yearly'
+                ? 'bg-[#C2410C] text-white'
+                : 'text-[#57534E] hover:text-[#1C1917]'
+            }`}
+          >
+            {lang === 'hi' ? 'सालाना (2 माह बचत)' : 'Yearly (Save 2 mo)'}
+          </button>
+        </div>
+      </div>
+
+      {APP_CONFIG.enableDodo && dodoError && (
+        <div
+          role="alert"
+          className="flex items-start justify-between gap-3 rounded-xl border border-[#B91C1C]/30 bg-[#FEF2F2] px-4 py-3 text-sm font-semibold text-[#B91C1C]"
+        >
+          <span>{dodoError}</span>
+          <button
+            type="button"
+            onClick={() => setDodoError(null)}
+            className="inline-flex min-h-[36px] shrink-0 items-center gap-1 rounded-lg border border-[#B91C1C]/30 bg-white px-2.5 text-xs font-bold text-[#B91C1C] cursor-pointer"
+          >
+            <X className="h-3.5 w-3.5" />
+            <span>{t('close', lang)}</span>
+          </button>
+        </div>
+      )}
+
       {/* Plan Comparison Cards */}
       <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-4">
         {PLANS.map((plan) => {
           const isActive = currentPlanId === plan.id;
+          const isDodoLoading = dodoBusyPlanId === plan.id;
+          const displayPaise = getPlanAmountPaise(plan.pricePaise);
           return (
             <div
               key={plan.id}
@@ -1658,9 +1772,9 @@ function SubscriptionSection({
                 <p className="text-xs text-[#57534E]">{plan.target}</p>
 
                 <div className="my-3 text-3xl font-bold text-[#1C1917] tabular-nums">
-                  {formatRupees(plan.pricePaise)}
+                  {formatRupees(displayPaise)}
                   <span className="text-sm font-medium text-[#57534E]">
-                    /{lang === 'hi' ? 'माह' : 'mo'}
+                    /{billingCycle === 'yearly' ? (lang === 'hi' ? 'साल' : 'yr') : lang === 'hi' ? 'माह' : 'mo'}
                   </span>
                 </div>
 
@@ -1674,35 +1788,68 @@ function SubscriptionSection({
                 </ul>
               </div>
 
-              <button
-                type="button"
-                disabled={isActive}
-                onClick={() => {
-                  if (plan.pricePaise === 0) {
-                    void updateRestaurant(restaurantId, { plan_id: 'free' });
-                  } else {
-                    setSubmitError(null);
-                    setSelectedPlan(plan);
-                  }
-                }}
-                className={`mt-4 inline-flex min-h-[48px] w-full items-center justify-center rounded-xl px-4 text-sm font-bold transition-colors ${
-                  isActive
-                    ? 'border border-[#E7E5E4] bg-[#FAFAF9] text-[#57534E]'
-                    : 'bg-[#C2410C] text-white hover:bg-[#9A3412]'
-                }`}
-              >
-                {isActive
-                  ? lang === 'hi'
-                    ? 'वर्तमान प्लान'
-                    : 'Current Plan'
-                  : plan.pricePaise === 0
+              {plan.pricePaise === 0 || isActive ? (
+                <button
+                  type="button"
+                  disabled={isActive}
+                  onClick={() => {
+                    if (plan.pricePaise === 0) {
+                      void updateRestaurant(restaurantId, { plan_id: 'free' });
+                    }
+                  }}
+                  className={`mt-4 inline-flex min-h-[48px] w-full items-center justify-center rounded-xl px-4 text-sm font-bold transition-colors ${
+                    isActive
+                      ? 'border border-[#E7E5E4] bg-[#FAFAF9] text-[#57534E]'
+                      : 'bg-[#C2410C] text-white hover:bg-[#9A3412] cursor-pointer'
+                  }`}
+                >
+                  {isActive
                     ? lang === 'hi'
-                      ? 'फ्री प्लान चुनें'
-                      : 'Switch to Free'
+                      ? 'वर्तमान प्लान'
+                      : 'Current Plan'
                     : lang === 'hi'
-                      ? 'UPI QR से अपग्रेड करें'
-                      : 'Upgrade via UPI QR'}
-              </button>
+                      ? 'फ्री प्लान चुनें'
+                      : 'Switch to Free'}
+                </button>
+              ) : (
+                <div className="mt-4 flex flex-col gap-2">
+                  {APP_CONFIG.enableDodo && (
+                    <button
+                      type="button"
+                      disabled={dodoBusyPlanId !== null}
+                      onClick={() => void handleDodoCheckout(plan)}
+                      className="inline-flex min-h-[48px] w-full items-center justify-center gap-2 rounded-xl bg-[#C2410C] px-4 text-sm font-bold text-white transition-colors hover:bg-[#9A3412] disabled:opacity-60 cursor-pointer"
+                    >
+                      <CreditCard className="h-4 w-4 shrink-0" />
+                      <span>
+                        {isDodoLoading
+                          ? lang === 'hi'
+                            ? 'चेकआउट खुल रहा है...'
+                            : 'Opening Checkout...'
+                          : lang === 'hi'
+                            ? 'ऑनलाइन पेमेंट (Dodo)'
+                            : 'Pay Online (Dodo)'}
+                      </span>
+                    </button>
+                  )}
+                  <button
+                    type="button"
+                    disabled={dodoBusyPlanId !== null}
+                    onClick={() => {
+                      setSubmitError(null);
+                      setDodoError(null);
+                      setSelectedPlan(plan);
+                    }}
+                    className={`inline-flex min-h-[48px] w-full items-center justify-center rounded-xl px-4 text-sm font-bold transition-colors disabled:opacity-60 cursor-pointer ${
+                      APP_CONFIG.enableDodo
+                        ? 'border border-[#D6D3D1] bg-white text-[#1C1917] hover:bg-[#F5F5F4]'
+                        : 'bg-[#C2410C] text-white hover:bg-[#9A3412]'
+                    }`}
+                  >
+                    {lang === 'hi' ? 'UPI QR से अपग्रेड करें' : 'Upgrade via UPI QR'}
+                  </button>
+                </div>
+              )}
             </div>
           );
         })}

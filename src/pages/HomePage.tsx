@@ -255,7 +255,7 @@ export function HomePage() {
       {/* Quick Links */}
       <section>
         <h2 className="text-lg font-bold text-ink mb-3">{t('quickActions', language)}</h2>
-        <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 gap-3">
+        <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-4 gap-3">
           {quickLinks.map((ql) => {
             const Icon = ql.icon;
             return (
@@ -263,10 +263,10 @@ export function HomePage() {
                 key={ql.to}
                 type="button"
                 onClick={() => navigate(ql.to)}
-                className="flex items-center gap-3 min-h-[56px] p-3.5 rounded-xl bg-surface border border-border text-left font-semibold text-ink hover:border-primary/40 hover:bg-primary-soft/50 cursor-pointer transition-colors"
+                className="flex items-center gap-2.5 min-h-[56px] px-3 py-3 rounded-xl bg-surface border border-border text-left text-sm sm:text-base font-semibold text-ink hover:border-primary/40 hover:bg-primary-soft/50 cursor-pointer transition-colors"
               >
                 <Icon className="w-5 h-5 text-primary shrink-0" />
-                <span className="truncate">{ql.label}</span>
+                <span className="leading-tight">{ql.label}</span>
               </button>
             );
           })}
