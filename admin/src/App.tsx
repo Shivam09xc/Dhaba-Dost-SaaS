@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useState } from 'react';
 import { AlertTriangle, RefreshCw } from 'lucide-react';
+import { SpeedInsights } from '@vercel/speed-insights/react';
 import type { AdminRole, NavSection } from './types';
 import { adminSupabase, isAdminSupabaseConfigured } from './lib/supabase';
 import { normalizeAdminRole } from './lib/permissions';
@@ -144,16 +145,20 @@ export function App() {
 
   if (!currentAdmin) {
     return (
-      <AdminLoginPage
-        accessError={accessError}
-        onSignedIn={() => {
-          void verifySession();
-        }}
-      />
+      <>
+        <AdminLoginPage
+          accessError={accessError}
+          onSignedIn={() => {
+            void verifySession();
+          }}
+        />
+        <SpeedInsights />
+      </>
     );
   }
 
   return (
+    <>
     <AdminShell
       activeSection={section}
       onNavigate={handleNavigate}
@@ -242,6 +247,8 @@ export function App() {
         </>
       )}
     </AdminShell>
+    <SpeedInsights />
+  </>
   );
 }
 
