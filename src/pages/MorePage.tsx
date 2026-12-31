@@ -1389,8 +1389,8 @@ function SubscriptionSection({
     setDodoBusyPlanId(plan.id);
     try {
       const session = await getCloudSession();
-      const customerEmail = session.email?.trim() ?? '';
-      if (!session.signedIn || !customerEmail) {
+      const customerEmail = session?.email?.trim() ?? '';
+      if (!session || !customerEmail) {
         setDodoError(
           lang === 'hi'
             ? 'ऑनलाइन पेमेंट के लिए पहले मालिक अकाउंट से लॉगिन करें।'
